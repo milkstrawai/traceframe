@@ -54,6 +54,9 @@ test('narrates a take, presses as the word is said, and captions each line', asy
 
   // The press lands while the line is being spoken, not in the quiet around it.
   const press = Number(filter.match(/\[click0\]overlay=[^;]*between\(t,([\d.]+),/)[1])
+  assert.equal(summary.lines[0].click, undefined)
+  assert.equal(summary.lines[1].click.word, 'Save')
+  assert.ok(Math.abs(summary.lines[1].click.at - press) < 0.001)
   const pcm = join(directory, 'narration.pcm')
   await runCommand('ffmpeg', ['-v', 'error', '-i', join(runDirectory, 'narration.wav'), '-ac', '1', '-ar', '8000', '-f', 's16le', pcm])
   const samples = new Int16Array((await readFile(pcm)).buffer)

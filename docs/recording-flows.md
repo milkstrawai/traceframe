@@ -207,6 +207,21 @@ ffmpeg -ss 00:00:12.400 -i ./recording.mp4 \
 
 Small text, focus rings and brief glitches can disappear in the reduced samples. Extract nearby frames around a suspicious transition and check caption reading pauses, pointer motion and result holds against the flow's timing. Contact sheets and successful decoding alone do not establish readable pacing or smooth motion. An agent preparing a demonstration should complete these checks before presenting it for the human's feature review. A low `captureStats.receivedFps` does not by itself mean choppy motion: Chromium sends frames only when the page changes, so pauses between changes lower this average and raise `maxFrameGapMs`.
 
+## Review a narration cue or transition
+
+Save the recording summary alongside the final MP4 as in [the narrated example](#run-the-example). The [cue review script](../examples/review-cue.mjs) lists each spoken line, word-timed click, and named mark on the video clock. It opens the MP4 with the recorded filename beside the summary, falling back to the original output path if that file is absent. Add a `mark()` when your flow observes the page’s visible response.
+
+```sh
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json line 3
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json click 2
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json mark 1
+```
+
+Each selection prints a fresh directory beside the summary. Open `before.png` and `after.png` for the full-size frames on either side of the event, then play `replay.mp4` with sound. A line replay starts one second before speech and ends one second after it, within the available footage. A click uses its line number and centers the replay on the cursor pulse. The page can respond a few frames later. A mark uses its position in the summary's `marks` array.
+
+For the example, check that the click pulse lands on “Send,” the reply is visible when line 3 begins, and the caption leaves it readable. When a result appears late, wait for its specific visible state before calling `say()`. If a screen disappears too quickly, leave a reading hold in the flow and replay that transition after the next export.
+
 ## Check video playback
 
 For a video-heavy journey, check playback in your first take at the final recording settings; a separate check before recording is not needed. Record that take with `--capture-diagnostics` (`captureDiagnostics: true` in the API) and [inspect the saved motion](#record-inspect-and-refine) of its video segment. Capture diagnostics count delivered frames, which can contain repeated pictures; a final MP4 reporting 60 FPS does not establish 60 distinct captured images per second, and a 30 FPS source cannot provide 60 distinct video frames per second. If the video looks smooth, later takes need no new playback check until the browser, recording settings or workload changes.

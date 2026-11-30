@@ -85,6 +85,18 @@ try {
   assert.ok(send.start <= visible.at && visible.at < send.end, 'the demo reply should be marked during the Send line')
   assert.ok(narratedSummary.duration - reply.end >= 1.5)
   assert.equal(narratedSummary.audio, true)
+  assert.equal(send.click.word, 'Send')
+  assert.ok(send.start <= send.click.at && send.click.at <= send.end)
+  const summaryPath = join(directory, 'walkthrough.json')
+  await writeFile(summaryPath, JSON.stringify(narratedSummary))
+  const review = (...args) => run(process.execPath, [join(examples, 'review-cue.mjs'), summaryPath, ...args], { cwd: elsewhere })
+  assert.match((await review()).stdout, /click 2.*Send/)
+  const { stdout: reviewPath } = await review('click', '2')
+  for (const file of ['before.png', 'after.png', 'replay.mp4']) {
+    await run('ffmpeg', ['-v', 'error', '-xerror', '-i', join(reviewPath.trim(), file), '-f', 'null', '-'])
+  }
+  const reviewAudio = await run('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', join(reviewPath.trim(), 'replay.mp4')])
+  assert.equal(reviewAudio.stdout.trim(), 'aac')
   console.log(JSON.stringify({ package: filename, duration: summary.duration, existingPageDuration: pageSummary.duration, narratedDuration: narratedSummary.duration }))
 } finally {
   await rm(directory, { recursive: true, force: true })
