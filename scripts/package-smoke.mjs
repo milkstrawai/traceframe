@@ -32,7 +32,7 @@ try {
   const audio = join(directory, 'sound.wav')
   await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', audio])
   const { stdout } = await run(process.execPath, [bin,
-    'record', '--preset', 'draft',
+    'record', '--preset', 'draft', '--app-build', 'demo-42',
     '--url', pathToFileURL(join(examples, 'recipes.html')).href,
     '--flow', join(examples, 'recipes-flow.mjs'),
     '--audio', audio, '--audio-offset', '0.5',
@@ -41,6 +41,7 @@ try {
     '--out', join(directory, 'sample.mp4'),
   ], { cwd: directory })
   const summary = JSON.parse(stdout)
+  assert.equal(summary.appBuild, 'demo-42')
   assert.equal(summary.clickCount, 5)
   assert.equal(summary.moveCount, 6)
   assert.equal(summary.audio, true)
@@ -53,8 +54,10 @@ try {
   const { stdout: pageOutput } = await run(process.execPath, [join(examples, 'existing-page.mjs'), join(directory, 'existing-page.mp4')], { cwd: directory })
   const pageSummary = JSON.parse(pageOutput)
   assert.equal(pageSummary.clickCount, 2)
-  assert.equal(pageSummary.width, 1280)
-  assert.equal(pageSummary.height, 800)
+  assert.equal(pageSummary.recorder, `traceframe@${version}`)
+  assert.equal(pageSummary.width, 2560)
+  assert.equal(pageSummary.height, 1600)
+  assert.equal(pageSummary.fps, 60)
   await run('ffmpeg', ['-v', 'error', '-xerror', '-i', pageSummary.output, '-f', 'null', '-'])
 
   // Voice stops before recording until phonon-tts is installed beside Traceframe, and then narrates. Recording from

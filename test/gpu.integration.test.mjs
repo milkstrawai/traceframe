@@ -37,8 +37,9 @@ export default async function ({ page, click, wait }) { flows++; await click(pag
     assert.equal(module.flows, 1)
     assert.equal(mock.mock.callCount(), 2)
     assert.ok(browsers.every(browser => !browser.isConnected()))
-    const { fallbackReason, ...graphics } = summary.graphics
-    assert.deepEqual(graphics, { hardwareAccelerated: false })
+    const { fallbackReason, advice, hardwareAccelerated } = summary.graphics
+    assert.equal(hardwareAccelerated, false)
+    assert.match(advice, /CPU.*Would you like help/)
     // On Linux, the reason also depends on whether this account can open a GPU device.
     assert.ok(['software-rendering', 'gpu-device-unavailable'].includes(fallbackReason), fallbackReason)
     assert.equal(summary.clickCount, 1)

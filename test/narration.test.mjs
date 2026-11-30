@@ -231,7 +231,9 @@ test('stops drawing captions when the recording is cancelled', async () => {
   }
 })
 
-test('makes no track when the flow says nothing', async () => {
+test('reports a voice-enabled flow that spoke no lines and makes no track', async (t) => {
+  const warning = t.mock.method(console, 'error', () => {})
   const { narration } = setup({ clips: {} })
   assert.deepEqual(await narration.finish({ directory: tmpdir(), captions: true }), {})
+  assert.match(warning.mock.calls[0].arguments[0], /flow spoke no lines/)
 })

@@ -90,7 +90,10 @@ export function createNarration({ rate, speak, drawCaptions }) {
 
   // After the take: the narration track, and with `captions`, one caption image per line and where it goes.
   async function finish({ directory, trace, viewport, scale, captions, signal }) {
-    if (!lines.length) return {}
+    if (!lines.length) {
+      console.error('traceframe: Voice was enabled but the flow spoke no lines. Call say() to record a voice-over.')
+      return {}
+    }
     const track = new Float32Array(Math.max(...lines.map((line) => Math.round(line.start * rate) + line.samples.length)))
     for (const line of lines) track.set(line.samples, Math.round(line.start * rate))
     // The result, captions and audio mix all use the same intervals on the recording clock.

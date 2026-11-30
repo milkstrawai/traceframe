@@ -55,7 +55,9 @@ npx traceframe record \
 
 The [recording guide](docs/recording-flows.md) includes a runnable example and recipes for authentication, form input, asynchronous results, captions, browser settings, and inspecting, editing or sharing a recording.
 
-Both presets use a 1280×800 CSS viewport. `draft` produces 1280×800 at 30 FPS; `standard` (the default) produces 2560×1600 at 60 FPS. The output dimensions are the viewport times `--scale`, so `--preset draft --scale 2` gives 2560×1600 at 30 FPS. Without `--out`, the video is saved as `traceframe.mp4` in the current directory. The command prints a JSON summary when it finishes.
+Use `standard` (the default) for a 2560×1600, 60 FPS walkthrough. For a 14-inch MacBook Pro recording use `--preset macbook-14`, which gives 3024×1964 at 60 FPS from a 1512×982 CSS viewport. `draft` gives 1280×800 at 30 FPS. The output dimensions are the viewport times `--scale`. Without `--out`, the video is saved as `traceframe.mp4` in the current directory.
+
+The CLI prints one JSON summary on success. The CLI, `record()` and `recordPage()` identify the recorder and package version in `recorder`. Pass `--app-build <label>` (`appBuild` in either API) to identify the application build in that summary. Traceframe checks the first capture frame's dimensions before running the flow and verifies the encoded dimensions, frame rate, duration and requested audio stream before replacing the output file. For a narrated walkthrough, check that `lineCount` is positive. A voice-enabled flow that speaks no lines gives a warning on stderr.
 
 For capture quality, slower machines, GPU rendering and temporary storage, see [capture quality and performance](#capture-quality-and-performance).
 
@@ -213,7 +215,7 @@ await record({
 
 ### Record a page you already opened
 
-Use `recordPage` when your script already owns a Playwright page, including a page in a persistent extension context. Prepare navigation, authentication, application readiness and fonts before calling it. With a prepared `page`:
+Use `recordPage` when your script already owns a Playwright page, including a page in a persistent extension context. Prepare navigation, authentication, application readiness and fonts before calling it. For 2560×1600 at 60 FPS, prepare a 1280×800 page with the 2× context and launch settings in the [existing-page example](examples/existing-page.mjs). On that page:
 
 ```js
 import { recordPage } from 'traceframe'
@@ -221,6 +223,7 @@ import { recordPage } from 'traceframe'
 const save = page.getByRole('button', { name: 'Save', exact: true })
 await recordPage({
   page,
+  scale: 2, fps: 60,
   output: './recording.mp4',
   flow: async ({ click, wait, signal }) => {
     await click(save)
@@ -322,7 +325,9 @@ By default, the CLI and `record()` try hardware rendering (`--gpu auto` or `gpu:
 
 Auto mode uses ANGLE's EGL backend on Linux and Chromium's platform backend elsewhere (Metal on the tested Mac). GPU access and driver support depend on the environment. These launch configurations were tested on Linux Intel/Mesa, Linux NVIDIA, Apple M3 Pro, and Windows with both NVIDIA GeForce RTX 3050 and Intel Arc graphics using Direct3D 11.
 
-Both recording APIs include `graphics` in the result. When Chromium confirms hardware rendering, `hardwareAccelerated` is `true` and `renderer` names the GPU. Otherwise `hardwareAccelerated` is `false`. The graphics check reports `fallbackReason` as `software-rendering` when Chromium draws in software, `gpu-device-unavailable` when a managed Linux browser draws in software with no accessible `/dev/dri/renderD*` device, or `graphics-check-unavailable` when Chromium's graphics status is unavailable. A managed launch can also report `gpu-launch-failed`. The check runs before capture. If the recording shows black or garbled areas, try software rendering with `--gpu off` or launch the caller's browser with `chromiumGpuArgs('off')`.
+Both recording APIs include `graphics` in the result. When Chromium confirms hardware rendering, `hardwareAccelerated` is `true` and `renderer` names the GPU. Otherwise `hardwareAccelerated` is `false`. The graphics check reports `fallbackReason` as `software-rendering` when Chromium reports disabled GPU compositing or a software GL renderer, `gpu-device-unavailable` when a managed Linux browser draws in software with no accessible `/dev/dri/renderD*` device, or `graphics-check-unavailable` when Chromium's graphics status is unavailable. A managed launch can also report `gpu-launch-failed`. The check runs before capture. If the recording shows black or garbled areas, try software rendering with `--gpu off` or launch the caller's browser with `chromiumGpuArgs('off')`.
+
+When a preferred GPU is unavailable, recording continues at the requested dimensions and output FPS. Read `graphics.advice` in the summary and mention the fallback once when delivering the video. The optional `graphics.adapter` names an identifiable device or vendor. On managed Linux launches, `graphics.deviceAccess` is `permission-denied` when access to every visible render device was denied. For example, if access was denied, offer to help grant the recording account GPU access and verify it with a short take. Scrolling can look less smooth even though the file is 60 FPS. An inconclusive check on a caller-owned browser leaves acceleration unverified. Managed `--gpu off` omits fallback advice. For a caller-owned browser, `recordPage()` can observe the graphics configuration but cannot infer why it was chosen. If you deliberately launched with `chromiumGpuArgs('off')`, skip the troubleshooting suggestion.
 
 Traceframe does not change GPU drivers or permissions. On Linux, Chromium usually needs to open the GPU device (`/dev/dri/renderD*`), which the `render` group allows. That access is often missing over SSH, in services and in containers, so auto mode falls back to software and reports `gpu-device-unavailable`. An administrator can add the account to the group with `sudo usermod -aG render <user>`. New login sessions and restarted system services get the group, but running programs and anything they start keep their old groups. That includes `systemd --user` services: restarting one is not enough, so restart their manager with `sudo systemctl restart user@<uid>.service`, which stops everything else that manager runs, or restart the machine. To use the group right away for a single command, run it as `sg render -c '<command>'`. In Docker, pass the device with `--device` and, for a non-root user, its group ID with `--group-add`.
 

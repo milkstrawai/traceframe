@@ -1,4 +1,4 @@
-import { access, constants, readdir } from 'node:fs/promises'
+import { access, constants, readdir, readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { chromium } from 'playwright'
 
@@ -6,6 +6,7 @@ import { TraceframeError } from './errors.mjs'
 import { withDeadline } from './deadline.mjs'
 
 const { version: PLAYWRIGHT_VERSION } = createRequire(import.meta.url)('playwright/package.json')
+const GPU_VENDORS = new Map([[0x8086, 'Intel GPU'], [0x10de, 'NVIDIA GPU'], [0x1002, 'AMD GPU'], [0x106b, 'Apple GPU']])
 const GRAPHICS_CHECK_TIMEOUT = 5_000
 const GRAPHICS_DETACH_TIMEOUT = 1_000
 const SOFTWARE_RENDERER = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|\bwarp\b/i
@@ -50,7 +51,7 @@ export async function launchBrowser(config, { handleSignals, signal }) {
     .catch(error => { if (error.code === 'PLAYWRIGHT_RUNTIME_MISSING') throw error })
   const graphics = candidate ? await inspectGraphics(candidate, signal) : { hardwareAccelerated: false, fallbackReason: 'gpu-launch-failed' }
   if (graphics.hardwareAccelerated) return { browser: candidate, graphics }
-  if (graphics.fallbackReason === 'software-rendering') graphics.fallbackReason = await softwareReason()
+  if (!signal.aborted) await checkLocalRenderDevice(graphics)
   await candidate?.close()
   // The launch or check may have stopped because the caller cancelled.
   signal.throwIfAborted()
@@ -85,7 +86,10 @@ export async function inspectGraphics(browser, signal) {
     const compositing = gpu.featureStatus?.gpu_compositing
     const renderer = gpu.auxAttributes?.glRenderer
     if (!compositing || !renderer) return unavailable
-    if (!compositing.startsWith('enabled') || SOFTWARE_RENDERER.test(renderer)) return { hardwareAccelerated: false, fallbackReason: 'software-rendering' }
+    if (!compositing.startsWith('enabled') || SOFTWARE_RENDERER.test(renderer)) {
+      const adapter = reportedAdapter(gpu.devices)
+      return { hardwareAccelerated: false, fallbackReason: 'software-rendering', ...(adapter && { adapter }) }
+    }
     return { hardwareAccelerated: true, renderer }
   } catch {
     return unavailable
@@ -96,12 +100,74 @@ export async function inspectGraphics(browser, signal) {
   }
 }
 
-// Linux GPU rendering usually needs a /dev/dri/renderD* device that the account can open.
-async function softwareReason() {
-  if (process.platform !== 'linux') return 'software-rendering'
-  const names = await readdir('/dev/dri').catch(() => [])
-  for (const name of names.filter(name => name.startsWith('renderD'))) {
-    if (await access(`/dev/dri/${name}`, constants.R_OK | constants.W_OK).then(() => true, () => false)) return 'software-rendering'
+function reportedAdapter(devices = []) {
+  let vendor
+  for (const { deviceString, vendorId, vendorString } of devices) {
+    const name = deviceString?.trim()
+    if (name && !SOFTWARE_RENDERER.test(name)) return name
+    vendor ??= GPU_VENDORS.get(vendorId)
+    // A driver vendor on its own (e.g. Mesa or SwiftShader's Google) doesn't identify a GPU.
+    const label = vendorString?.trim()
+    if (!vendor && label && !SOFTWARE_RENDERER.test(label) && !/\b(google|mesa|microsoft|vmware)\b/i.test(label)) {
+      vendor = label
+    }
   }
-  return 'gpu-device-unavailable'
+  return vendor
+}
+
+// Only managed browsers are known to run on this host. An inaccessible device file and
+// an absent device file need different remedies, even though both have the same fallbackReason.
+async function checkLocalRenderDevice(graphics) {
+  if (process.platform !== 'linux') return
+  // A container can see the host's adapter in sysfs even when its device node is absent.
+  if (!graphics.adapter) {
+    const entries = await readdir('/sys/class/drm').catch(() => [])
+    for (const card of entries.filter(name => /^card\d+$/.test(name))) {
+      const vendor = await readFile(`/sys/class/drm/${card}/device/vendor`, 'utf8').catch(() => '')
+      const adapter = GPU_VENDORS.get(Number(vendor))
+      if (adapter) {
+        graphics.adapter = adapter
+        break
+      }
+    }
+  }
+  if (graphics.fallbackReason !== 'software-rendering') return
+  const names = await readdir('/dev/dri').catch(() => [])
+  const nodes = names.filter(name => /^renderD\d+$/.test(name))
+  let denied = 0
+  for (const node of nodes) {
+    try {
+      await access(`/dev/dri/${node}`, constants.R_OK | constants.W_OK)
+      return
+    } catch (error) {
+      if (error.code === 'EACCES' || error.code === 'EPERM') denied++
+    }
+  }
+  graphics.fallbackReason = 'gpu-device-unavailable'
+  if (denied && denied === nodes.length) graphics.deviceAccess = 'permission-denied'
+}
+
+// One delivery note, shared by both APIs and the CLI. Managed software mode needs no warning.
+export function graphicsAdvice(graphics, callerOwned) {
+  if (!graphics.fallbackReason) return undefined
+  if (callerOwned && graphics.fallbackReason === 'graphics-check-unavailable') {
+    return 'GPU acceleration could not be verified for this browser. Would you like help checking its renderer before the next take?'
+  }
+  const outcome = callerOwned ? 'Chromium reported software rendering in the page graphics pipeline' : 'Chromium rendered on the CPU'
+  const adapter = graphics.adapter ? ` (detected adapter: ${graphics.adapter})` : ''
+  let action
+  if (graphics.deviceAccess === 'permission-denied') {
+    action = 'The recording account was denied access to the GPU render device. Would you like help granting it access and verifying the change with a short take?'
+  } else if (graphics.fallbackReason === 'gpu-device-unavailable') {
+    action = 'No accessible GPU render device was found. Would you like help checking whether the recording environment can access the GPU?'
+  } else if (graphics.fallbackReason === 'graphics-check-unavailable') {
+    action = 'GPU acceleration could not be verified at launch. Would you like help checking Chromium’s graphics status before the next take?'
+  } else if (graphics.fallbackReason === 'gpu-launch-failed') {
+    action = 'The GPU-enabled Chromium launch failed. Would you like help rerunning the GPU launch with diagnostics enabled?'
+  } else {
+    action = callerOwned
+      ? 'If you intended to use GPU compositing, would you like help checking GPU access in this browser?'
+      : 'Would you like help checking Chromium’s graphics diagnostics on the recording machine?'
+  }
+  return `${outcome}${adapter}. Scrolling and animations may look less smooth. ${action}`
 }

@@ -48,9 +48,19 @@ export async function probeAudio(path, signal) {
   }
 }
 
-export async function probeVideoDuration(path, signal) {
-  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=duration', '-of', 'csv=p=0', path], { signal })
-  return Number(stdout)
+export async function verifyVideo(path, { width, height, fps }, needsAudio, signal) {
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,avg_frame_rate,duration', '-of', 'json', path], { signal })
+  const { streams } = JSON.parse(stdout)
+  const video = streams.find(stream => stream.codec_type === 'video')
+  if (!video) throw new TraceframeError('The rendered file has no video stream.', { code: 'OUTPUT_MISMATCH' })
+  const [frames, seconds] = video.avg_frame_rate.split('/').map(Number)
+  if (video.width !== width || video.height !== height || frames / seconds !== fps) {
+    throw new TraceframeError(`The rendered video is ${video.width}×${video.height} at ${video.avg_frame_rate} FPS. Expected ${width}×${height} at ${fps} FPS.`, { code: 'OUTPUT_MISMATCH' })
+  }
+  if (needsAudio && !streams.some(stream => stream.codec_type === 'audio')) {
+    throw new TraceframeError('The rendered file is missing the requested audio stream.', { code: 'OUTPUT_MISMATCH' })
+  }
+  return Number(video.duration)
 }
 
 export async function runCommand(command, args, options = {}) {
