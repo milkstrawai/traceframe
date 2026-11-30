@@ -53,7 +53,7 @@ npx traceframe record \
   --preset draft
 ```
 
-The [recording guide](docs/recording-flows.md) includes a runnable example and recipes for authentication, form input, asynchronous results, captions, browser settings, and inspecting, editing or sharing a recording.
+For a walkthrough with voice and captions, run the [narrated example](docs/recording-flows.md#run-the-example). It clicks a button on its spoken name and waits for the result before describing it. The guide also covers authentication, form input and recording review.
 
 Use `standard` (the default) for a 2560×1600, 60 FPS walkthrough. For a 14-inch MacBook Pro recording use `--preset macbook-14`, which gives 3024×1964 at 60 FPS from a 1512×982 CSS viewport. `draft` gives 1280×800 at 30 FPS. The output dimensions are the viewport times `--scale`. Without `--out`, the video is saved as `traceframe.mp4` in the current directory.
 

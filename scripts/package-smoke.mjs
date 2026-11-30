@@ -19,7 +19,15 @@ try {
   const { stdout: packed } = await run(process.execPath, [npm, 'pack', '--json', '--pack-destination', directory], { cwd: root })
   const { filename } = Object.values(JSON.parse(packed))[0]
   await writeFile(join(directory, 'package.json'), '{ "private": true, "type": "module" }\n')
-  await run(process.execPath, [npm, 'install', '--no-audit', '--no-fund', join(directory, filename)], { cwd: directory })
+  // npm run exports the allow-scripts setting. npm accepts this policy in a project's
+  // .npmrc, but rejects it as an environment override on a nested project install.
+  const installEnv = { ...process.env }
+  if (installEnv.npm_config_allow_scripts) {
+    await writeFile(join(directory, '.npmrc'), `allow-scripts=${JSON.stringify(installEnv.npm_config_allow_scripts)}\n`)
+    delete installEnv.npm_config_allow_scripts
+  }
+  const install = spec => run(process.execPath, [npm, 'install', '--no-audit', '--no-fund', spec], { cwd: directory, env: installEnv })
+  await install(join(directory, filename))
 
   const installed = join(directory, 'node_modules', 'traceframe')
   const manifest = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'))
@@ -62,13 +70,20 @@ try {
 
   // Voice stops before recording until phonon-tts is installed beside Traceframe, and then narrates. Recording from
   // elsewhere, only Traceframe's own location can find it.
-  const narrated = join(directory, 'narrated.mjs')
-  await writeFile(narrated, "export const voice = true\nexport default async ({ say }) => { await say('Traceframe speaks.') }\n")
-  const narrate = () => run(process.execPath, [bin, 'record', '--preset', 'draft', '--url', 'data:text/html,<h1>Voice</h1>', '--flow', narrated, '--out', join(directory, 'narrated.mp4')], { cwd: elsewhere })
+  const narrate = () => run(process.execPath, [bin,
+    'record', '--preset', 'draft', '--url', pathToFileURL(join(examples, 'recipes.html')).href,
+    '--flow', join(examples, 'narrated-flow.mjs'), '--out', join(directory, 'narrated.mp4'),
+  ], { cwd: elsewhere })
   await assert.rejects(narrate(), ({ stderr }) => stderr.includes('[VOICE_RUNTIME_MISSING]') && stderr.includes(`npx -p traceframe -p phonon-tts@${devDependencies['phonon-tts']} traceframe record`))
-  await run(process.execPath, [npm, 'install', '--no-audit', '--no-fund', `phonon-tts@${devDependencies['phonon-tts']}`], { cwd: directory })
+  await install(`phonon-tts@${devDependencies['phonon-tts']}`)
   const narratedSummary = JSON.parse((await narrate()).stdout)
-  assert.equal(narratedSummary.lineCount, 1)
+  assert.equal(narratedSummary.lineCount, 3)
+  assert.equal(narratedSummary.clickCount, 1)
+  const [intro, send, reply] = narratedSummary.lines
+  const visible = narratedSummary.marks.find(mark => mark.name === 'reply visible')
+  assert.ok(intro.end <= send.start && send.end <= reply.start)
+  assert.ok(send.start <= visible.at && visible.at < send.end, 'the demo reply should be marked during the Send line')
+  assert.ok(narratedSummary.duration - reply.end >= 1.5)
   assert.equal(narratedSummary.audio, true)
   console.log(JSON.stringify({ package: filename, duration: summary.duration, existingPageDuration: pageSummary.duration, narratedDuration: narratedSummary.duration }))
 } finally {

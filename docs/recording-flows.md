@@ -4,17 +4,22 @@ Use this guide yourself or give it to a coding agent with the journey you want t
 
 ## Run the example
 
-The package includes [a complete flow](../examples/recipes-flow.mjs) and [its local page](../examples/recipes.html). It types English and Arabic, waits for two simulated replies, selects a fake file, and clicks a final action in a panel below the fold, which `click` scrolls into view first. After a global installation and the [prerequisites](../README.md#prerequisites), run:
+The [narrated walkthrough](../examples/narrated-flow.mjs) opens a [local conversation demo](../examples/recipes.html). It clicks Send as the voice says “Send,” waits for the first reply to appear, then describes that reply and leaves it on screen to read. Setup happens before capture. The example uses native voice and captions.
+
+After installing the [prerequisites](../README.md#prerequisites), run these commands on macOS or Linux:
 
 ```sh
+npm install -g traceframe phonon-tts@0.7.1
 TRACEFRAME_EXAMPLES="$(npm root -g)/traceframe/examples"
+mkdir -p .traceframe
 traceframe record \
   --url "file://$TRACEFRAME_EXAMPLES/recipes.html" \
-  --flow "$TRACEFRAME_EXAMPLES/recipes-flow.mjs" \
-  --preset draft --out ./recipes.mp4
+  --flow "$TRACEFRAME_EXAMPLES/narrated-flow.mjs" \
+  --out .traceframe/walkthrough.mp4 > .traceframe/walkthrough.json.tmp && \
+  mv .traceframe/walkthrough.json.tmp .traceframe/walkthrough.json
 ```
 
-In a repository clone, run `npx traceframe record --url "file://$PWD/examples/recipes.html" --flow ./examples/recipes-flow.mjs --preset draft --out ./recipes.mp4` instead. These shell commands use macOS/Linux path syntax. The flow itself has no application dependencies, external services, or credentials.
+In a repository clone with the development dependencies installed, use `node src/cli.mjs` in place of `traceframe` and set `TRACEFRAME_EXAMPLES="$PWD/examples"`. For a silent rehearsal with typing, file selection and scrolling, use [recipes-flow.mjs](../examples/recipes-flow.mjs) with the same page and `--preset draft`.
 
 ## Prepare the journey
 

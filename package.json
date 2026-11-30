@@ -27,6 +27,7 @@
     "src",
     "docs/recording-flows.md",
     "examples/existing-page.mjs",
+    "examples/narrated-flow.mjs",
     "examples/recipes.html",
     "examples/recipes-flow.mjs"
   ],
