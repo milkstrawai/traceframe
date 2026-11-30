@@ -303,7 +303,7 @@ A flow timeout may have no flow location because it is raised outside the blocke
 
 Pass `signal` to stop a recording early. Traceframe stops its recording/rendering work and removes its temporary files before rejecting with the signal's reason. `record` also closes its browser; `recordPage` leaves the caller's browser open. When you pass a signal, Traceframe leaves Ctrl-C and other termination signals to you. The CLI does this for you: the first Ctrl-C stops and cleans up, and a second one exits at once.
 
-A stalled storage device can delay flushing and cancellation. A second Ctrl-C forces the CLI to exit and can discard unfinished writes. API callers that need a hard shutdown deadline should run recording in a separate process they can terminate.
+A stalled storage device can delay flushing and cancellation. A second Ctrl-C forces the CLI to exit and can discard unfinished writes. For a hard shutdown deadline, run the take in its own process group on POSIX or job object on Windows. Request cancellation first. If you must force termination, stop the entire group or job. Killing just the runner can leave FFmpeg running. After its processes exit, remove any unfinished `.traceframe-<uuid>.tmp.mp4` belonging to that take from the output directory. A hard kill can also leave the raw capture in the take’s `traceframe-<suffix>` directory under the system temp directory. Remove that directory once you have finished inspecting the take. If you supplied `--run-dir`, the raw capture is there instead.
 
 ## Capture quality and performance
 

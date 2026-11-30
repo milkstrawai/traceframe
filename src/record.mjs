@@ -41,7 +41,10 @@ export async function recordPage(options = {}) {
 }
 
 async function recordFlow({ config, flow, signal, page }) {
-  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice) })
+  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), signal }).catch(error => {
+    signal?.throwIfAborted()
+    throw error
+  })
   let audio = typeof config.audio === 'function' ? undefined : config.audio
   if (audio) await probeAudio(audio.path, signal)
   await mkdir(dirname(config.output), { recursive: true })

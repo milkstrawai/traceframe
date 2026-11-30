@@ -207,6 +207,12 @@ ffmpeg -ss 00:00:12.400 -i ./recording.mp4 \
 
 Small text, focus rings and brief glitches can disappear in the reduced samples. Extract nearby frames around a suspicious transition and check caption reading pauses, pointer motion and result holds against the flow's timing. Contact sheets and successful decoding alone do not establish readable pacing or smooth motion. An agent preparing a demonstration should complete these checks before presenting it for the human's feature review. A low `captureStats.receivedFps` does not by itself mean choppy motion: Chromium sends frames only when the page changes, so pauses between changes lower this average and raise `maxFrameGapMs`.
 
+## Record several scenes
+
+Start with one scene at a time so capture and export have the machine to themselves. Give each scene its own MP4 and run directory. Save each summary after its recording succeeds. On restart, reuse those completed videos and resume with the first unfinished scene. Independent recordings can run concurrently on separate pages if the machine has enough headroom.
+
+For an API batch, pass one `AbortSignal` to each `record()` or `recordPage()`. Have the runner abort it on interruption and await the current call before exiting. For a CLI subprocess, forward the interrupt to the Traceframe process and wait for it to exit. This lets Traceframe stop its encoder and discard the unfinished output. On POSIX, a custom FFmpeg shell wrapper should use `exec` to launch the encoder so it receives the stop signal. Close any browser you opened and stop external audio recorders in your own `finally` block. A retained raw capture can be partial. Use the successfully returned summary to identify a finished scene.
+
 ## Review a narration cue or transition
 
 Save the recording summary alongside the final MP4 as in [the narrated example](#run-the-example). The [cue review script](../examples/review-cue.mjs) lists each spoken line, word-timed click, and named mark on the video clock. It opens the MP4 with the recorded filename beside the summary, falling back to the original output path if that file is absent. Add a `mark()` when your flow observes the page’s visible response.

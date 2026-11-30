@@ -7,24 +7,29 @@ import { TraceframeError } from './errors.mjs'
 
 const execFileAsync = promisify(execFile)
 
-export async function probeFfmpeg({ audio = false } = {}) {
-  const version = await runCommand('ffmpeg', ['-version'])
+export async function probeFfmpeg({ audio = false, signal } = {}) {
+  const version = await runCommand('ffmpeg', ['-version'], { signal })
   const major = parseFfmpegMajor(version.stdout)
   if (!(major >= 5)) {
     throw new TraceframeError(`FFmpeg 5 or newer is required. Found: ${version.stdout.split('\n')[0].trim()}`, { code: 'FFMPEG_UNSUPPORTED' })
   }
-  const codecs = await runCommand('ffmpeg', ['-hide_banner', '-encoders'])
+  const codecs = await runCommand('ffmpeg', ['-hide_banner', '-encoders'], { signal })
   if (!codecs.stdout.includes('libx264')) {
     throw new TraceframeError('System FFmpeg does not provide the libx264 encoder.', { code: 'FFMPEG_UNSUPPORTED' })
   }
   if (audio && !/^\s*A\S*\s+aac\s/m.test(codecs.stdout)) {
     throw new TraceframeError('System FFmpeg does not provide the AAC encoder required for audio.', { code: 'FFMPEG_UNSUPPORTED' })
   }
-  const [devices, filters] = await Promise.all([
-    runCommand('ffmpeg', ['-hide_banner', '-devices']),
-    runCommand('ffmpeg', ['-hide_banner', '-filters']),
-    runCommand('ffprobe', ['-version']),
+  // Await every child, including on cancellation, before the caller starts another scene.
+  const checks = await Promise.allSettled([
+    runCommand('ffmpeg', ['-hide_banner', '-devices'], { signal }),
+    runCommand('ffmpeg', ['-hide_banner', '-filters'], { signal }),
+    runCommand('ffprobe', ['-version'], { signal }),
   ])
+  const [devices, filters] = checks.map(check => {
+    if (check.status === 'rejected') throw check.reason
+    return check.value
+  })
   if (!/^\s*D\s+lavfi\s/m.test(devices.stdout) || !/^\s*\S+\s+movie\s/m.test(filters.stdout)) {
     throw new TraceframeError('System FFmpeg needs the lavfi input device and the movie filter to render animated overlays.', { code: 'FFMPEG_UNSUPPORTED' })
   }
