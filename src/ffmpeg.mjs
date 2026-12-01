@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { addAbortListener } from 'node:events'
 import { createInterface } from 'node:readline'
 import { stat } from 'node:fs/promises'
@@ -74,18 +74,41 @@ export async function verifyVideo(path, { width, height, fps }, needsAudio, sign
 }
 
 // FFmpeg writes encoded presentation time to stdout while diagnostics stay on stderr.
-export function runEncoder(args, { signal, cwd, duration, onProgress }) {
+export async function runEncoder(args, { signal, cwd, duration, onProgress }) {
   if (!onProgress) return runCommand('ffmpeg', args, { signal, cwd })
+  signal?.throwIfAborted()
   onProgress(0)
-  return runCommand('ffmpeg', ['-stats_period', '2', '-progress', 'pipe:1', ...args], {
-    signal, cwd, maxBuffer: Math.max(1024 * 1024, duration * 1024),
+  let last = 0
+  await runCommand('ffmpeg', ['-stats_period', '2', '-progress', 'pipe:1', ...args], {
+    signal, cwd,
     onLine(line) {
       if (line.startsWith('out_time_us=')) {
         const seconds = Number(line.slice('out_time_us='.length)) / 1e6
-        if (Number.isFinite(seconds)) onProgress(Math.max(0, Math.min(seconds, duration)))
+        if (Number.isFinite(seconds) && seconds > last) {
+          last = Math.min(seconds, duration)
+          onProgress(last)
+        }
       }
     },
   })
+  signal?.throwIfAborted()
+  if (last < duration) onProgress(duration)
+}
+
+// Encodes may run for hours. Read progress as it is emitted and retain only the
+// diagnostic tail. Other commands use execFile because their output is the result.
+function streamCommand(command, args, options) {
+  const child = spawn(command, args, options)
+  let stderr = ''
+  child.stderr.setEncoding('utf8').on('data', chunk => { stderr = (stderr + chunk).slice(-2000) })
+  const result = new Promise((resolve, reject) => {
+    child.once('error', reject)
+    child.once('close', (code, signal) => {
+      if (code === 0) resolve()
+      else reject(new Error(stderr.trim() || `Process exited with ${signal ?? code}.`))
+    })
+  })
+  return { child, result }
 }
 
 export async function runCommand(command, args, { onLine, ...options } = {}) {
@@ -93,11 +116,13 @@ export async function runCommand(command, args, { onLine, ...options } = {}) {
   if (callbackError) options.signal = options.signal ? AbortSignal.any([options.signal, callbackError.signal]) : callbackError.signal
   const windowsSignal = process.platform === 'win32' ? options.signal : undefined
   windowsSignal?.throwIfAborted()
-  const run = execFileAsync(command, args, windowsSignal ? { ...options, signal: undefined } : options)
+  const childOptions = windowsSignal ? { ...options, signal: undefined } : options
+  const run = onLine ? streamCommand(command, args, childOptions) : execFileAsync(command, args, childOptions)
   // `input` goes to the command's standard input. A command that exits early reports its own error.
   if (options.input) run.child.stdin.on('error', () => {}).end(options.input)
   const lines = onLine && createInterface({ input: run.child.stdout })
   lines?.on('line', line => {
+    if (options.signal.aborted) return
     try { onLine(line) } catch (error) { callbackError.abort(error) }
   })
   const closed = new Promise((resolve) => run.child.once('close', resolve))
@@ -111,7 +136,7 @@ export async function runCommand(command, args, { onLine, ...options } = {}) {
     }
   })
   try {
-    const result = await run
+    const result = await (onLine ? run.result : run)
     callbackError?.signal.throwIfAborted()
     return result
   } catch (error) {
