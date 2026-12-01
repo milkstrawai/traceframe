@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve, win32 } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { Worker } from 'node:worker_threads'
 
 import { chromium } from 'playwright'
 import { runCommand, verifyVideo } from './ffmpeg.mjs'
-import { record } from './record.mjs'
 import { TraceframeError } from './errors.mjs'
 
 function check(condition, message) {
@@ -77,10 +78,11 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
     const dir = await mkdtemp(join(cache, 'take-' + scene.id + '-'))
     const pending = pointer + '.' + randomUUID() + '.tmp'
     try {
-      const take = await record({ ...options, runDirectory: options.runDirectory ? join(dir, 'raw') : undefined, output: join(dir, 'take.mp4'), signal,
-        onProgress: onProgress && (event => onProgress({ ...event, scene: scene.id })) })
+      const take = await recordScene({
+        ...options, runDirectory: options.runDirectory ? join(dir, 'raw') : undefined, output: join(dir, 'take.mp4'),
+      }, signal, onProgress && (event => onProgress({ ...event, scene: scene.id })))
       await writeFile(join(dir, 'summary.json'), JSON.stringify(take))
-      await writeFile(pending, JSON.stringify({ digest, summary: join(basename(dir), 'summary.json') }))
+      await writeFile(pending, JSON.stringify({ digest, summary: basename(dir) + '/summary.json' }))
       signal?.throwIfAborted()
       await rename(pending, pointer)
       return take
@@ -93,10 +95,39 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
   }
 }
 
+async function recordScene(options, signal, onProgress) {
+  signal?.throwIfAborted()
+  const worker = new Worker(new URL('./scene-worker.mjs', import.meta.url), {
+    workerData: { options, progress: Boolean(onProgress) },
+  })
+  const abort = () => worker.postMessage('abort')
+  const listener = signal && addAbortListener(signal, abort)
+  let callbackError
+  try {
+    return await new Promise((resolve, reject) => {
+      worker.once('error', reject)
+      worker.once('exit', code => reject(new Error('Scene worker exited before finishing (code ' + code + ').')))
+      worker.on('message', ({ event, failure, take }) => {
+        if (event) {
+          if (callbackError) return
+          try { onProgress(event) } catch (error) { callbackError = error; abort() }
+        } else if (signal?.aborted) reject(signal.reason)
+        else if (callbackError) reject(callbackError)
+        else if (failure) reject(Object.assign(new TraceframeError(failure.message, { code: failure.code }), { diagnostics: failure.diagnostics }))
+        else resolve(take)
+      })
+    })
+  } finally {
+    listener?.[Symbol.dispose]()
+    await worker.terminate()
+  }
+}
+
 export async function savedTake(path) {
   const take = await json(path)
   // Archived recordings can come from Windows and move with their summary.
-  const sibling = join(dirname(path), win32.basename(take.output))
+  const filename = isAbsolute(take.output) ? basename(take.output) : win32.basename(take.output)
+  const sibling = join(dirname(path), filename)
   try {
     await access(sibling)
     take.output = sibling

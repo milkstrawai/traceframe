@@ -53,6 +53,26 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   assert.deepEqual(resumed.chapters.map(c => c.take), second.chapters.map(c => c.take))
 })
 
+test('retakes reload imported flow helpers and an aborted retake leaves the saved selection usable', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-retake-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const manifest = join(directory, 'project.json')
+  const helper = join(directory, 'helper.mjs')
+  await writeFile(join(directory, 'flow.mjs'), "import { label } from './helper.mjs'; export default async ({ mark, wait }) => { mark(label); await wait(0.1) }")
+  await writeFile(manifest, JSON.stringify({ defaults: { viewportWidth: 160, viewportHeight: 120, preset: 'draft' },
+    scenes: [{ id: 'demo', title: 'Demo', record: { flow: 'flow.mjs', url: 'data:text/html,Demo' } }] }))
+  await writeFile(helper, "export const label = 'first'")
+  assert.equal((await recordScenes({ manifest })).marks[0].name, 'first')
+  await writeFile(helper, "export const label = 'second'")
+  const reason = new Error('stop this retake')
+  const controller = new AbortController()
+  await assert.rejects(recordScenes({ manifest, retake: ['demo'], signal: controller.signal, onProgress(event) {
+    if (event.phase === 'capture') controller.abort(reason)
+  } }), error => error === reason)
+  assert.equal((await recordScenes({ manifest })).marks[0].name, 'first')
+  assert.equal((await recordScenes({ manifest, retake: ['demo'] })).marks[0].name, 'second')
+})
+
 test('cuts named waits on frame boundaries and holds the last kept picture', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe-edit-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
