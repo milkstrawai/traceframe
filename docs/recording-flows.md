@@ -354,3 +354,24 @@ Where the video will appear at half its size or smaller, replace `-crf 28` with 
 ## Optional sharing
 
 With push access to a repository, current [GitHub CLI](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli) can attach the MP4 to a comment so it plays there; check `gh pr comment --help` for your version. An MP4 hosted elsewhere shows as a link, not a player, so use the WebP preview there. Upload only when asked and after checking that the recording suits the destination; recording itself uploads nothing.
+
+## Assemble scenes and retake one chapter
+
+Save a JSON manifest next to the flow files. Each scene has a stable ID and a chapter title. Paths in the manifest are relative to the manifest. Use a distinct directory for each project.
+
+```json
+{
+  "directory": ".traceframe/takes",
+  "output": ".traceframe/demo.mp4",
+  "defaults": { "preset": "standard", "appBuild": "demo-1" },
+  "scenes": [
+    { "id": "setup", "title": "Set up the account", "card": { "duration": 2, "background": "black" },
+      "record": { "url": "./recipes.html", "flow": "./narrated-flow.mjs" } },
+    { "id": "result", "title": "Review the reply", "take": "./saved-reply.json" }
+  ]
+}
+```
+
+Run `traceframe scenes demo.json` to record missing scenes sequentially and assemble them. Run `traceframe scenes demo.json --retake setup` to replace just that take. The API is `recordScenes({ manifest, output, retake, signal })`. The returned summary includes chapter IDs, source takes, content starts, marks and narration on the assembled timeline. Chapters are embedded in the MP4. Each optional card shows the scene title on a black or white background for the requested seconds.
+
+The manifest can mix new recordings and saved Traceframe summaries with matching dimensions and FPS. Keep an archived MP4 beside its summary. Completed takes survive interruption and failed assembly. Changes to the recording options or the flow file select a fresh take. Change `appBuild` or request a retake when the app, imported helpers or fixtures change. Changing chapter titles or scene order reuses the takes. Older takes remain in the project directory for review.

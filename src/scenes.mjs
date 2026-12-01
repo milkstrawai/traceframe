@@ -1,0 +1,183 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, resolve, win32 } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { chromium } from 'playwright'
+import { runCommand, verifyVideo } from './ffmpeg.mjs'
+import { record } from './record.mjs'
+import { TraceframeError } from './errors.mjs'
+
+function check(condition, message) {
+  if (!condition) throw new TraceframeError(message, { code: 'INVALID_SCENE' })
+}
+
+async function json(path) {
+  return JSON.parse(await readFile(path, 'utf8'))
+}
+
+// A scene manifest is local to its project. Immutable take paths let an interrupted retake
+// leave the previous selection usable, including for another assembly already reading it.
+export async function recordScenes({ manifest, output, retake = [], signal, onProgress } = {}) {
+  signal?.throwIfAborted()
+  const root = dirname(resolve(manifest))
+  const project = await json(manifest)
+  const scenes = project.scenes
+  check(Array.isArray(scenes) && scenes.length, 'A scene manifest needs an ordered scenes array.')
+  const ids = new Set()
+  for (const scene of scenes) {
+    check(typeof scene.id === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(scene.id) && !ids.has(scene.id), 'Scene IDs must be unique lowercase names using letters, digits, hyphens or underscores.')
+    ids.add(scene.id)
+    check(typeof scene.title === 'string' && scene.title.trim() && !/[\r\n\0]/.test(scene.title), 'Each scene needs a single-line title.')
+    check(Boolean(scene.take) !== Boolean(scene.record), 'Each scene needs either a recording configuration or a saved take summary.')
+    if (scene.card) {
+      check(['black', 'white'].includes(scene.card.background ?? 'black') && Number.isFinite(scene.card.duration) && scene.card.duration > 0, 'A title card needs a positive duration in seconds and a black or white background.')
+    }
+  }
+  check(Array.isArray(retake) && retake.every(id => scenes.some(s => s.id === id && s.record)), 'Each retake must name a recordable scene.')
+  const cache = resolve(root, project.directory ?? '.traceframe/scenes')
+  output = output ? resolve(output) : resolve(root, project.output ?? 'walkthrough.mp4')
+  check(output.toLowerCase().endsWith('.mp4'), 'Scene output must be an MP4.')
+  await mkdir(cache, { recursive: true })
+  const selected = []
+  for (const scene of scenes) {
+    signal?.throwIfAborted()
+    const take = scene.take ? await savedTake(resolve(root, scene.take)) : await selectTake(scene)
+    check(resolve(take.output) !== output, 'The assembled output must have a different path from each source take.')
+    check([30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
+    const duration = await verifyVideo(take.output, take, Boolean(take.audio), signal)
+    check(Math.round(duration * take.fps) === Math.round(take.duration * take.fps), 'The video duration differs from its saved summary.')
+    selected.push({ scene, take })
+  }
+  onProgress?.({ phase: 'assembly' })
+  return assemble(selected, output, signal)
+
+  async function selectTake(scene) {
+    const options = { ...project.defaults, ...scene.record }
+    check(typeof options.flow === 'string' && typeof options.url === 'string', 'A recorded scene needs a flow path and URL.')
+    options.flow = resolve(root, options.flow)
+    if (!/^[a-z][\w+.-]*:/i.test(options.url)) options.url = pathToFileURL(resolve(root, options.url)).href
+    for (const key of ['browser', 'storageState']) if (options[key]) options[key] = resolve(root, options[key])
+    if (options.audio) options.audio = { ...options.audio, path: resolve(root, options.audio.path) }
+    const digest = createHash('sha256').update(JSON.stringify(options)).update(await readFile(options.flow)).digest('hex')
+    const pointer = join(cache, 'scene-' + scene.id + '.json')
+    if (!retake.includes(scene.id)) {
+      try {
+        const saved = await json(pointer)
+        if (saved.digest === digest) {
+          const take = await savedTake(join(cache, saved.summary))
+          onProgress?.({ phase: 'reuse', scene: scene.id })
+          return take
+        }
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+    }
+    onProgress?.({ phase: 'record', scene: scene.id })
+    const dir = await mkdtemp(join(cache, 'take-' + scene.id + '-'))
+    const pending = pointer + '.' + randomUUID() + '.tmp'
+    try {
+      const take = await record({ ...options, runDirectory: options.runDirectory ? join(dir, 'raw') : undefined, output: join(dir, 'take.mp4'), signal })
+      await writeFile(join(dir, 'summary.json'), JSON.stringify(take))
+      await writeFile(pending, JSON.stringify({ digest, summary: join(basename(dir), 'summary.json') }))
+      signal?.throwIfAborted()
+      await rename(pending, pointer)
+      return take
+    } catch (error) {
+      await rm(dir, { recursive: true, force: true })
+      throw error
+    } finally {
+      await rm(pending, { force: true })
+    }
+  }
+}
+
+export async function savedTake(path) {
+  const take = await json(path)
+  // Archived recordings can come from Windows and move with their summary.
+  const sibling = join(dirname(path), win32.basename(take.output))
+  try {
+    await access(sibling)
+    take.output = sibling
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+    take.output = resolve(dirname(path), take.output)
+    await access(take.output)
+  }
+  return take
+}
+
+async function titleImage(path, scene, { width, height }, signal, executablePath) {
+  const browser = await chromium.launch({ executablePath, args: ['--disable-gpu'] })
+  try {
+    signal?.throwIfAborted()
+    const page = await browser.newPage({ viewport: { width, height } })
+    await page.setContent('<style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;padding:6vw;font:600 5vw/1.2 system-ui,sans-serif;text-align:center;overflow-wrap:anywhere}</style><main dir="auto"></main>')
+    await page.evaluate(({ title, dark }) => {
+      document.body.style.background = dark ? 'black' : 'white'
+      document.body.style.color = dark ? 'white' : 'black'
+      document.querySelector('main').textContent = title
+    }, { title: scene.title, dark: scene.card.background !== 'white' })
+    await page.screenshot({ path })
+  } finally {
+    await browser.close()
+  }
+}
+
+async function assemble(selected, output, signal) {
+  const { width, height, fps } = selected[0].take
+  const audio = selected.some(({ take }) => take.audio)
+  check(selected.every(({ take }) => take.width === width && take.height === height && take.fps === fps), 'Scene dimensions and frame rates must match.')
+  await mkdir(dirname(output), { recursive: true })
+  const scratch = await mkdtemp(join(dirname(output), '.traceframe-assembly-'))
+  const marks = [], lines = [], chapters = [], files = [], metadata = [';FFMETADATA1']
+  let frames = 0
+  try {
+    for (const { scene, take } of selected) {
+      signal?.throwIfAborted()
+      const start = frames
+      if (scene.card) {
+        const png = join(scratch, 'title.png')
+        await titleImage(png, scene, take, signal, process.env.CHROME_PATH)
+        await part(['-loop', '1', '-framerate', String(fps), '-i', png], Math.max(1, Math.round(scene.card.duration * fps)), false, true)
+      }
+      const contentStart = frames / fps
+      await part(['-i', take.output], Math.round(take.duration * fps), take.audio, false)
+      for (const mark of take.marks ?? []) marks.push({ ...mark, scene: scene.id, at: contentStart + mark.at })
+      for (const line of take.lines ?? []) lines.push({
+        ...line, scene: scene.id, start: contentStart + line.start, end: contentStart + line.end,
+        ...(line.click && { click: { ...line.click, at: contentStart + line.click.at } }),
+      })
+      chapters.push({ id: scene.id, title: scene.title, start: start / fps, contentStart, end: frames / fps, take: take.output })
+      metadata.push('[CHAPTER]', 'TIMEBASE=1/' + fps, 'START=' + start, 'END=' + frames, 'title=' + scene.title.replace(/[\\;#=]/g, '\\$&'))
+    }
+    await writeFile(join(scratch, 'chapters.txt'), metadata.join('\n') + '\n')
+    await writeFile(join(scratch, 'parts.txt'), files.join('\n') + '\n')
+    const movie = join(scratch, 'assembled.mp4')
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'concat', '-safe', '1', '-i', 'parts.txt',
+      '-f', 'ffmetadata', '-i', 'chapters.txt', '-map', '0:v:0', '-map', '0:a?', '-map_chapters', '1',
+      '-c:v', 'copy', ...(audio ? ['-c:a', 'aac', '-b:a', '192k'] : []), '-movflags', '+faststart', movie], { cwd: scratch, signal })
+    const duration = await verifyVideo(movie, { width, height, fps }, audio, signal)
+    check(Math.round(duration * fps) === frames, 'Assembled video length differs from the scene timeline.')
+    signal?.throwIfAborted()
+    await rename(movie, output)
+    return { output, width, height, fps, duration, chapters, marks, lines, lineCount: lines.length, ...(audio && { audio }) }
+  } finally {
+    await rm(scratch, { recursive: true, force: true })
+  }
+
+  // Copy complete video takes. Normalize audio to exact sample counts before joining, so AAC
+  // encoder priming occurs only once and silent scenes retain their place on the soundtrack.
+  async function part(input, count, hasAudio, encode) {
+    const name = 'part-' + files.length + '.mov'
+    const args = ['-v', 'error', ...input]
+    if (audio && !hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo')
+    args.push('-map', '0:v:0', '-t', String(count / fps), '-c:v', encode ? 'libx264' : 'copy')
+    if (encode) args.push('-pix_fmt', 'yuv420p', '-crf', '18', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709')
+    if (audio) args.push('-map', hasAudio ? '0:a:0' : '1:a:0', '-af', 'aresample=48000,apad,atrim=end_sample=' + (count * 48000 / fps), '-ac', '2', '-c:a', 'pcm_s16le')
+    args.push('-video_track_timescale', String(fps * 1000), join(scratch, name))
+    await runCommand('ffmpeg', args, { signal })
+    files.push('file ' + name, 'duration ' + (count / fps).toFixed(9))
+    frames += count
+  }
+}

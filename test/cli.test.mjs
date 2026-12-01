@@ -29,6 +29,7 @@ Record a scripted Chromium flow and render a smooth cursor and click pulse.
 
 Usage:
   traceframe record --url <url> --flow <flow.mjs> [--out <video.mp4>] [options]
+  traceframe scenes <manifest.json> [--out <video.mp4>] [--retake <scene-id> ...]
 
 Options:
   --out <path>                 Output MP4 (default: traceframe.mp4)

@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { DEFAULTS, PRESETS } from './config.mjs'
 import { LIMITS } from './flow.mjs'
 import { formatFailure } from './diagnostics.mjs'
+import { recordScenes } from './scenes.mjs'
 import { record } from './record.mjs'
 import { PHONON_VERSION } from './voice.mjs'
 
@@ -46,6 +47,7 @@ Record a scripted Chromium flow and render a smooth cursor and click pulse.
 
 Usage:
   traceframe record --url <url> --flow <flow.mjs> [--out <video.mp4>] [options]
+  traceframe scenes <manifest.json> [--out <video.mp4>] [--retake <scene-id> ...]
 
 Options:
 ${OPTION_HELP.join('\n')}
@@ -91,7 +93,16 @@ function describePreset(name) {
 }
 
 async function main() {
-  const parsed = parseCommand(process.argv.slice(2))
+  const args = process.argv.slice(2)
+  if (args[0] === 'scenes' && !args.includes('--help')) {
+    const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
+      out: { type: 'string' }, retake: { type: 'string', multiple: true },
+    } })
+    if (positionals.length !== 1) throw new Error('Expected a scene manifest path.')
+    const result = await recordScenes({ manifest: positionals[0], output: values.out, retake: values.retake, signal: interruption.signal })
+    return process.stdout.write(JSON.stringify(result) + '\n')
+  }
+  const parsed = parseCommand(args)
   if (parsed.help) return process.stdout.write(HELP)
   if (parsed.version) return process.stdout.write(`${VERSION}\n`)
   const summary = await record({ ...parsed.options, signal: interruption.signal })
