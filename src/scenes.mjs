@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
-import { access, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
 import { chromium } from 'playwright'
-import { runCommand, verifyVideo } from './ffmpeg.mjs'
+import { encoderOptions } from './config.mjs'
+import { runCommand, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 function check(condition, message) {
@@ -19,8 +20,18 @@ async function json(path) {
 
 // A scene manifest is local to its project. Immutable take paths let an interrupted retake
 // leave the previous selection usable, including for another assembly already reading it.
-export async function recordScenes({ manifest, output, retake = [], signal, onProgress } = {}) {
+export async function recordScenes(options = {}) {
+  try {
+    return await runScenes(options)
+  } catch (error) {
+    options.signal?.throwIfAborted()
+    throw error
+  }
+}
+
+async function runScenes({ manifest, output, retake = [], signal, onProgress }) {
   signal?.throwIfAborted()
+  check(typeof manifest === 'string' && manifest.length, 'A scene manifest path is required.')
   const root = dirname(resolve(manifest))
   const project = await json(manifest)
   const scenes = project.scenes
@@ -39,16 +50,20 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
   const cache = resolve(root, project.directory ?? '.traceframe/scenes')
   output = output ? resolve(output) : resolve(root, project.output ?? 'walkthrough.mp4')
   check(output.toLowerCase().endsWith('.mp4'), 'Scene output must be an MP4.')
+  const destination = await realpath(output).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
   await mkdir(cache, { recursive: true })
   const selected = []
   for (const scene of scenes) {
     signal?.throwIfAborted()
     const take = scene.take ? await savedTake(resolve(root, scene.take)) : await selectTake(scene)
-    check(resolve(take.output) !== output, 'The assembled output must have a different path from each source take.')
+    check(resolve(take.output) !== output && (!destination || await realpath(take.output) !== destination), 'The assembled output must have a different path from each source take.')
     check([30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
     const duration = await verifyVideo(take.output, take, Boolean(take.audio), signal)
     check(Math.round(duration * take.fps) === Math.round(take.duration * take.fps), 'The video duration differs from its saved summary.')
-    selected.push({ scene, take })
+    const settings = { ...project.defaults, ...scene.record }
+    selected.push({ scene, take, encoder: encoderOptions(settings), browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
   }
   onProgress?.({ phase: 'assembly' })
   return assemble(selected, output, signal, onProgress)
@@ -57,7 +72,7 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
     const options = { ...project.defaults, ...scene.record }
     check(typeof options.flow === 'string' && typeof options.url === 'string', 'A recorded scene needs a flow path and URL.')
     options.flow = resolve(root, options.flow)
-    if (!/^[a-z][\w+.-]*:/i.test(options.url)) options.url = pathToFileURL(resolve(root, options.url)).href
+    if (isAbsolute(options.url) || !/^[a-z][\w+.-]*:/i.test(options.url)) options.url = pathToFileURL(resolve(root, options.url)).href
     for (const key of ['browser', 'storageState']) if (options[key]) options[key] = resolve(root, options[key])
     if (options.audio) options.audio = { ...options.audio, path: resolve(root, options.audio.path) }
     const digest = createHash('sha256').update(JSON.stringify(options)).update(await readFile(options.flow)).digest('hex')
@@ -87,7 +102,7 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
       await rename(pending, pointer)
       return take
     } catch (error) {
-      await rm(dir, { recursive: true, force: true })
+      if (!options.runDirectory) await rm(dir, { recursive: true, force: true })
       throw error
     } finally {
       await rm(pending, { force: true })
@@ -98,7 +113,7 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
 async function recordScene(options, signal, onProgress) {
   signal?.throwIfAborted()
   const worker = new Worker(new URL('./scene-worker.mjs', import.meta.url), {
-    workerData: { options, progress: Boolean(onProgress) },
+    workerData: { options, progress: Boolean(onProgress) }, execArgv: [],
   })
   const abort = () => worker.postMessage('abort')
   const listener = signal && addAbortListener(signal, abort)
@@ -165,14 +180,14 @@ async function assemble(selected, output, signal, onProgress) {
   const marks = [], lines = [], captions = [], chapters = [], files = [], metadata = [';FFMETADATA1']
   let frames = 0
   try {
-    for (const { scene, take } of selected) {
+    for (const { scene, take, browser, encoder } of selected) {
       signal?.throwIfAborted()
       onProgress?.({ phase: 'assembly', scene: scene.id })
       const start = frames
       if (scene.card) {
         const png = join(scratch, 'title.png')
-        await titleImage(png, scene, take, signal, process.env.CHROME_PATH)
-        await part(['-loop', '1', '-framerate', String(fps), '-i', png], Math.max(1, Math.round(scene.card.duration * fps)), false, true)
+        await titleImage(png, scene, take, signal, browser)
+        await part(['-loop', '1', '-framerate', String(fps), '-i', png], Math.max(1, Math.round(scene.card.duration * fps)), false, encoder)
       }
       const contentStart = frames / fps
       const total = Math.round(take.duration * fps)
@@ -180,7 +195,7 @@ async function assemble(selected, output, signal, onProgress) {
       for (const [from, to] of ranges) {
         const offset = frames / fps - from / fps
         const seek = from ? ['-ss', String(from / fps)] : []
-        await part([...seek, '-i', take.output], to - from, take.audio, from !== 0 || to !== total)
+        await part([...seek, '-i', take.output], to - from, take.audio, from !== 0 || to !== total ? encoder : undefined)
         for (const mark of take.marks ?? []) {
           if (mark.at >= from / fps && (mark.at < to / fps || (to === total && mark.at === to / fps))) {
             marks.push({ ...mark, scene: scene.id, at: offset + mark.at })
@@ -204,7 +219,7 @@ async function assemble(selected, output, signal, onProgress) {
       check(Number.isFinite(hold) && hold >= 0, 'endHold must be a nonnegative number of seconds.')
       if (Math.round(hold * fps)) {
         const last = ranges.at(-1)[1] - 1
-        await part(['-ss', String(last / fps), '-i', take.output], Math.round(hold * fps), false, true,
+        await part(['-ss', String(last / fps), '-i', take.output], Math.round(hold * fps), false, encoder,
           ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + hold])
       }
       chapters.push({ id: scene.id, title: scene.title, start: start / fps, contentStart, end: frames / fps, take: take.output })
@@ -227,12 +242,12 @@ async function assemble(selected, output, signal, onProgress) {
 
   // Copy complete video takes. Normalize audio to exact sample counts before joining, so AAC
   // encoder priming occurs only once and silent scenes retain their place on the soundtrack.
-  async function part(input, count, hasAudio, encode, videoFilters = []) {
+  async function part(input, count, hasAudio, encoder, videoFilters = []) {
     const name = 'part-' + files.length + '.mov'
     const args = ['-v', 'error', ...input]
     if (audio && !hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo')
-    args.push('-map', '0:v:0', '-t', String(count / fps), '-c:v', encode ? 'libx264' : 'copy')
-    if (encode) args.push(...videoFilters, '-pix_fmt', 'yuv420p', '-crf', '18', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709')
+    args.push('-map', '0:v:0', '-t', String(count / fps), ...(encoder ? x264Args(encoder) : ['-c:v', 'copy']))
+    if (encoder) args.push(...videoFilters, '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709')
     if (audio) args.push('-map', hasAudio ? '0:a:0' : '1:a:0', '-af', 'aresample=48000,apad,atrim=end_sample=' + (count * 48000 / fps), '-ac', '2', '-c:a', 'pcm_s16le')
     args.push('-video_track_timescale', String(fps * 1000), join(scratch, name))
     await runCommand('ffmpeg', args, { signal })

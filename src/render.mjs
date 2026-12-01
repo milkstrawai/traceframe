@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
 import { easeOutCubicExpression } from './easing.mjs'
-import { verifyVideo, runCommand } from './ffmpeg.mjs'
+import { verifyVideo, runCommand, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -53,7 +53,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
   args.push(
     '-t', String(number(outputDuration)),
     '-r', String(fps),
-    '-c:v', 'libx264', '-preset', config.encoderPreset ?? 'fast', '-crf', String(config.crf ?? 18), '-threads:v', String(config.encoderThreads ?? 0),
+    ...x264Args(config),
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-g', String(fps * 2),
     '-movflags', '+faststart', outputTemp,

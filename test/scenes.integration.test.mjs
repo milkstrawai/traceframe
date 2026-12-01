@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -16,6 +16,7 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=700:duration=1', join(dir, 'tone.wav')])
   const manifest = join(dir, 'scenes.json')
   const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id, record: { url: 'demo.html', flow: 'flow.mjs' } }))
+  scenes[1].record.url = join(dir, 'demo.html')
   scenes[1].record.audio = { path: 'tone.wav' }
   const project = { defaults: { preset: 'draft', viewportWidth: 240, viewportHeight: 160 }, scenes }
   const events = []
@@ -47,7 +48,7 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   await writeFile(manifest, JSON.stringify(project))
   await assert.rejects(run(['two']))
   assert.deepEqual(await readFile(second.output), master)
-  scenes[1].record.url = 'demo.html'
+  scenes[1].record.url = join(dir, 'demo.html')
   await writeFile(manifest, JSON.stringify(project))
   const resumed = await run()
   assert.deepEqual(resumed.chapters.map(c => c.take), second.chapters.map(c => c.take))
@@ -77,24 +78,43 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
   const dir = await mkdtemp(join(tmpdir(), 'traceframe-edit-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const input = join(dir, 'sample.mp4')
-  await runCommand('ffmpeg', ['-v','error','-f','lavfi','-i','testsrc2=s=160x120:r=30:d=3','-f','lavfi','-i','sine=d=3','-c:v','libx264','-c:a','aac',input])
-  const take = { output: input, width: 160, height: 120, duration: 3, fps: 30, audio: true,
-    marks: [{name:'wait',at:1},{name:'ready',at:2}], lines: [{text:'Done',start:2.1,end:2.6,click:{word:'Done',at:2.2}}] }
-  await writeFile(join(dir,'take.json'),JSON.stringify(take))
-  const scene = { id:'demo', title:'Demo', take:'take.json', cuts:[['wait','ready']], endHold:1 }
-  const manifest = join(dir,'project.json')
-  await writeFile(manifest,JSON.stringify({scenes:[scene]}))
-  const s = await recordScenes({manifest})
-  assert.equal(s.duration,3)
-  assert.deepEqual(s.marks,[{name:'ready',at:1,scene:'demo'}])
-  assert.ok(Math.abs(s.lines[0].click.at-1.2)<1e-6)
-  const {stdout} = await runCommand('ffmpeg',['-v','error','-i',s.output,'-map','0:v','-f','framemd5','-'])
-  const frames = stdout.split('\n').filter(x=>x.startsWith('0,')).map(x=>x.split(',').at(-1).trim())
-  assert.equal(frames.length,90)
-  const { stderr } = await runCommand('ffmpeg', ['-hide_banner', '-i', s.output, '-vf', 'freezedetect=n=-45dB:d=0.8', '-an', '-f', 'null', '-'])
+  const tones = 'aevalsrc=0.3*sin(2*PI*(440+440*gte(t\\,2))*t):d=3'
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=3',
+    '-f', 'lavfi', '-i', tones, '-c:v', 'libx264', '-c:a', 'aac', input])
+  const take = {
+    output: input, width: 160, height: 120, duration: 3, fps: 30, audio: true,
+    marks: [{ name: 'wait', at: 1 }, { name: 'ready', at: 2 }],
+    lines: [{ text: 'Done', start: 2.1, end: 2.6, click: { word: 'Done', at: 2.2 } }],
+    captions: [{ text: 'Result', start: 2.2, end: 2.8 }],
+  }
+  await writeFile(join(dir, 'take.json'), JSON.stringify(take))
+  const scene = { id: 'demo', title: 'Demo', take: 'take.json', cuts: [['wait', 'ready']], endHold: 1 }
+  const manifest = join(dir, 'project.json')
+  await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
+  const result = await recordScenes({ manifest })
+  assert.equal(result.duration, 3)
+  assert.deepEqual(result.marks, [{ name: 'ready', at: 1, scene: 'demo' }])
+  assert.ok(Math.abs(result.lines[0].click.at - 1.2) < 1e-6)
+  assert.ok(Math.abs(result.captions[0].start - 1.2) < 1e-6)
+  const { stderr } = await runCommand('ffmpeg', ['-hide_banner', '-i', result.output,
+    '-vf', 'freezedetect=n=-45dB:d=0.8', '-an', '-f', 'null', '-'])
   const freeze = stderr.match(/freeze_start: ([\d.]+)/)
   assert.ok(freeze && Math.abs(Number(freeze[1]) - 2) < 0.1, 'the last second shows the held result')
-  scene.cuts=[[2.2,2.4]]
-  await writeFile(manifest,JSON.stringify({scenes:[scene]}))
-  await assert.rejects(recordScenes({manifest}), /splits a narration line/)
+  const { stdout: pcm } = await runCommand('ffmpeg', ['-v', 'error', '-i', result.output, '-map', '0:a:0',
+    '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { encoding: 'buffer' })
+  for (const [second, frequency] of [[0.25, 440], [1.25, 880], [2.25, 0]]) {
+    let crossings = 0
+    for (let i = second * 8000; i < (second + 0.5) * 8000; i++) {
+      if (pcm.readInt16LE(2 * i) <= 0 && pcm.readInt16LE(2 * i + 2) > 0) crossings++
+    }
+    assert.ok(Math.abs(2 * crossings - frequency) <= 2, 'expected ' + frequency + ' Hz at ' + second + ' s')
+  }
+  const alias = join(dir, 'alias')
+  await symlink(dir, alias, 'junction')
+  const original = await readFile(input)
+  await assert.rejects(recordScenes({ manifest, output: join(alias, 'sample.mp4') }), /different path from each source/)
+  assert.deepEqual(await readFile(input), original)
+  scene.cuts = [[2.2, 2.4]]
+  await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
+  await assert.rejects(recordScenes({ manifest }), /splits a narration line/)
 })

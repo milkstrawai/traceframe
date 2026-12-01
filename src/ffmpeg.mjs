@@ -54,6 +54,10 @@ export async function probeAudio(path, signal) {
   }
 }
 
+export function x264Args({ crf = 18, encoderPreset = 'fast', encoderThreads = 0 }) {
+  return ['-c:v', 'libx264', '-preset', encoderPreset, '-crf', String(crf), '-threads:v', String(encoderThreads)]
+}
+
 export async function verifyVideo(path, { width, height, fps }, needsAudio, signal) {
   const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,avg_frame_rate,duration', '-of', 'json', path], { signal })
   const { streams } = JSON.parse(stdout)
@@ -92,7 +96,9 @@ export async function runCommand(command, args, { onLine, ...options } = {}) {
     }
   })
   try {
-    return await run
+    const result = await run
+    callbackError?.signal.throwIfAborted()
+    return result
   } catch (error) {
     // An abort rejects at once, but the process may take a moment to exit. Wait so cleanup does not race it.
     if (options.signal?.aborted) await closed
