@@ -33,5 +33,6 @@ test('cue review follows an archived take and extracts frames on either side of 
   }
 
   await rm(saved)
+  await writeFile(summary, JSON.stringify({ output: '../demo.mp4', fps: 60, duration: 5, marks: [{ name: 'transition', at: 4.15 }] }))
   assert.deepEqual(await pixels(join(await review(), 'after.png')), await pixels(original))
 })

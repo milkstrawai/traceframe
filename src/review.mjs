@@ -1,26 +1,20 @@
-import { savedTake } from './scenes.mjs'
+import { savedTake, takeCues } from './take.mjs'
 import { runCommand } from './ffmpeg.mjs'
 
 export async function reviewTake({ summary, signal }) {
   signal?.throwIfAborted()
   const take = await savedTake(summary)
-  const cues = []
-  for (const [index, line] of (take.lines ?? []).entries()) {
-    cues.push({ kind: 'line', number: index + 1, text: line.text, at: line.start, end: line.end })
-    if (line.click) cues.push({ kind: 'click', number: index + 1, text: line.click.word, at: line.click.at })
-  }
-  for (const [index, caption] of (take.captions ?? []).entries()) {
-    cues.push({ kind: 'caption', number: index + 1, text: caption.text, at: caption.start, end: caption.end })
-  }
-  for (const [index, mark] of (take.marks ?? []).entries()) {
-    cues.push({ kind: 'mark', number: index + 1, text: mark.name, at: mark.at })
-  }
-  cues.sort((a, b) => a.at - b.at)
+  const cues = takeCues(take)
   const findings = []
   const chapters = take.chapters ?? [{ start: 0, end: take.duration }]
   for (const chapter of chapters) {
-    const last = cues.reduce((end, cue) => cue.at >= chapter.start && cue.at < chapter.end ? Math.max(end, cue.end ?? cue.at) : end, -Infinity)
-    if (chapter.end - last < 1.5) findings.push({ kind: 'short-hold', at: last, end: chapter.end, scene: chapter.id })
+    let last = -Infinity
+    for (const cue of cues) {
+      const owned = cue.scene !== undefined ? cue.scene === chapter.id
+        : cue.at >= chapter.start && (cue.at < chapter.end || (chapter === chapters.at(-1) && cue.at === chapter.end))
+      if (owned) last = Math.max(last, cue.end ?? cue.at)
+    }
+    if (chapter.end - last < 1.5) findings.push({ kind: 'short-hold', at: last, end: chapter.end, ...(chapter.id && { scene: chapter.id }) })
   }
   // FFmpeg 5 and 7 omit custom blackdetect instance names in logs. Tag the dark
   // interval starts on stdout before inverting, so both detectors share one decode.

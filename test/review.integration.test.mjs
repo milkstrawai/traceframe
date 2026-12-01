@@ -24,6 +24,11 @@ test('whole-take review identifies blank video, silence, a short hold and damage
   assert.deepEqual(report.findings.map(finding => finding.kind).sort(), ['black-screen', 'short-hold', 'silence', 'white-screen'])
   const blank = report.findings.filter(finding => finding.kind.endsWith('-screen'))
   assert.deepEqual(blank.map(({ kind, at }) => [kind, at]), [['black-screen', 0], ['white-screen', 1]])
+  await writeFile(summary, JSON.stringify({ output, duration: 5,
+    chapters: [{ id: 'first', start: 0, end: 1 }, { id: 'next', start: 1, end: 5 }],
+    marks: [{ name: 'complete', at: 1, scene: 'first' }] }))
+  const { findings } = await reviewTake({ summary })
+  assert.deepEqual(findings.filter(item => item.kind === 'short-hold').map(item => item.scene), ['first'])
   await writeFile(output, 'damaged')
   assert.ok((await reviewTake({ summary })).findings.some(finding => finding.kind === 'decode-error'))
 })

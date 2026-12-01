@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
-import { access, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
 import { launchDrawingBrowser } from './browser.mjs'
 import { raceAbort } from './deadline.mjs'
+import { savedTake } from './take.mjs'
 import { encoderOptions } from './config.mjs'
 import { runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
@@ -147,22 +148,6 @@ async function recordScene(options, signal, onProgress) {
     listener?.[Symbol.dispose]()
     await worker.terminate()
   }
-}
-
-export async function savedTake(path) {
-  const take = await json(path)
-  // Archived recordings can come from Windows and move with their summary.
-  const filename = isAbsolute(take.output) ? basename(take.output) : win32.basename(take.output)
-  const sibling = join(dirname(path), filename)
-  try {
-    await access(sibling)
-    take.output = sibling
-  } catch (error) {
-    if (error.code !== 'ENOENT') throw error
-    take.output = resolve(dirname(path), take.output)
-    await access(take.output)
-  }
-  return take
 }
 
 async function titleImage(browser, path, scene, { width, height }, signal) {
