@@ -70,6 +70,7 @@ function recordingConfig(options, viewport, defaults) {
     fps: options.fps ?? defaults.fps,
   }
   check(video.fps === 30 || video.fps === 60, 'FPS must be 30 or 60.')
+  check(options.onProgress === undefined || typeof options.onProgress === 'function', 'onProgress must be a function.')
   const crf = options.crf ?? 18
   check(Number.isInteger(crf) && crf >= 0 && crf <= 51, 'Export CRF must be an integer from 0 to 51.')
   const encoderPreset = options.encoderPreset ?? 'fast'
@@ -96,6 +97,7 @@ function recordingConfig(options, viewport, defaults) {
     audio: typeof options.audio === 'function' ? options.audio : createAudioConfig(options.audio, output, runDirectory),
     viewport: { ...viewport },
     video,
+    onProgress: options.onProgress,
     crf, encoderPreset, encoderThreads,
     captureQuality,
     captureDiagnostics: options.captureDiagnostics ?? false,

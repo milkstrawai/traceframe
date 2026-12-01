@@ -32,6 +32,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     ? { graphics: await inspectGraphics(page.context().browser(), signal) }
     : await launchBrowser(config, { handleSignals: !callerSignal, signal })
   let clock
+  let heartbeat
   let recording = false
   let failed = false
   let capture
@@ -93,6 +94,13 @@ export async function captureFlow({ config, flow, directory, page, narration, si
       // Rejected caller-page attempts must leave the caller's pointer alone.
       await page.mouse.move(trace.initialPointer.x, trace.initialPointer.y)
     }
+    if (config.onProgress) {
+      config.onProgress({ phase: 'capture', seconds: 0 })
+      heartbeat = setInterval(() => {
+        try { config.onProgress({ phase: 'capture', seconds: secondsSince(clock) }) }
+        catch (error) { captureErrors.abort(error) }
+      }, 5_000).unref()
+    }
     await withDeadline(
       async (flowSignal) => {
         try {
@@ -129,6 +137,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     if (callerSignal?.aborted) throw callerSignal.reason
     throw await addDiagnostics(failure, { flow: config.flow, recordingTime, capturePath, screenshotPath })
   } finally {
+    clearInterval(heartbeat)
     await capture?.stop().catch(() => {})
     // A shutdown error must not hide the flow failure.
     if (browser) {

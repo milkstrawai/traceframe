@@ -141,3 +141,11 @@ async function downloadModel(signal) {
   }
   return directory
 }
+
+// Download and load the same model a narrated recording will use, before opening the app.
+export async function prepareVoice({ browser = process.env.CHROME_PATH, signal } = {}) {
+  signal?.throwIfAborted()
+  const voice = await startVoice({ executablePath: browser, signal })
+  await voice.close()
+  return { ready: true, version: PHONON_VERSION }
+}

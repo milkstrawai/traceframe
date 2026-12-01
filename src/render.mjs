@@ -59,7 +59,21 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
     '-movflags', '+faststart', outputTemp,
   )
   try {
-    await runCommand('ffmpeg', args, { signal })
+    const progress = config.onProgress
+    progress?.({ phase: 'export', seconds: 0, duration: outputDuration })
+    if (progress) args.unshift('-stats_period', '2', '-progress', 'pipe:1')
+    await runCommand('ffmpeg', args, {
+      signal,
+      ...(progress && {
+        maxBuffer: Math.max(1024 * 1024, outputDuration * 1024),
+        onLine(line) {
+          if (line.startsWith('out_time_us=')) {
+            const seconds = Number(line.slice('out_time_us='.length)) / 1e6
+            if (Number.isFinite(seconds)) progress({ phase: 'export', seconds: Math.max(0, Math.min(seconds, outputDuration)), duration: outputDuration })
+          }
+        },
+      }),
+    })
     const duration = await verifyVideo(outputTemp, config.video, Boolean(audio || narration), signal)
     if (!(Math.abs(duration - outputDuration) <= 1.5 / fps)) {
       throw new TraceframeError(`The rendered video is ${duration.toFixed(2)} seconds long, but the recording is ${outputDuration.toFixed(2)} seconds.`, { code: 'OUTPUT_MISMATCH' })

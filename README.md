@@ -377,3 +377,5 @@ npx traceframe record --url "file://$PWD/examples/fixture.html" --flow ./example
 ```
 
 Use `--crf 18`, `--encoder-preset fast` and `--encoder-threads 0` to control the x264 export (API options `crf`, `encoderPreset`, `encoderThreads`). These are the defaults. Lower CRF gives higher quality and larger files. A slower preset spends more CPU time on compression. A positive thread count limits the video encoder's threads. Chromium capture quality is controlled separately.
+
+Pass `--progress` to `record` or `scenes` to see the current phase, elapsed capture time, scene ID during a batch, and encoded seconds during export on stderr. Standard output remains the JSON result. Both recording APIs accept a synchronous `onProgress(event)` callback. Before recording on a new machine, `traceframe prepare-voice` (API: `prepareVoice({ signal })`) downloads and loads the pinned voice model and exits.

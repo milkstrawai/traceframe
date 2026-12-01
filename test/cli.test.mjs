@@ -29,8 +29,9 @@ Record a scripted Chromium flow and render a smooth cursor and click pulse.
 
 Usage:
   traceframe record --url <url> --flow <flow.mjs> [--out <video.mp4>] [options]
+  traceframe prepare-voice
   traceframe review <summary.json>
-  traceframe scenes <manifest.json> [--out <video.mp4>] [--retake <scene-id> ...]
+  traceframe scenes <manifest.json> [--out <video.mp4>] [--retake <scene-id> ...] [--progress]
 
 Options:
   --out <path>                 Output MP4 (default: traceframe.mp4)
@@ -45,6 +46,7 @@ Options:
   --viewport-height <pixels>   CSS viewport height
   --scale <1|2>                Device scale factor; the video is the viewport times this
   --fps <30|60>                Encoded frame rate
+  --progress                   Report recording and export progress on stderr
   --crf <0–51>                 x264 export quality (default: 18; lower is higher quality)
   --encoder-preset <name>      x264 encoding speed (default: fast)
   --encoder-threads <count>    x264 encoder threads (0 selects automatically)

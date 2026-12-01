@@ -50,7 +50,7 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
     selected.push({ scene, take })
   }
   onProgress?.({ phase: 'assembly' })
-  return assemble(selected, output, signal)
+  return assemble(selected, output, signal, onProgress)
 
   async function selectTake(scene) {
     const options = { ...project.defaults, ...scene.record }
@@ -77,7 +77,8 @@ export async function recordScenes({ manifest, output, retake = [], signal, onPr
     const dir = await mkdtemp(join(cache, 'take-' + scene.id + '-'))
     const pending = pointer + '.' + randomUUID() + '.tmp'
     try {
-      const take = await record({ ...options, runDirectory: options.runDirectory ? join(dir, 'raw') : undefined, output: join(dir, 'take.mp4'), signal })
+      const take = await record({ ...options, runDirectory: options.runDirectory ? join(dir, 'raw') : undefined, output: join(dir, 'take.mp4'), signal,
+        onProgress: onProgress && (event => onProgress({ ...event, scene: scene.id })) })
       await writeFile(join(dir, 'summary.json'), JSON.stringify(take))
       await writeFile(pending, JSON.stringify({ digest, summary: join(basename(dir), 'summary.json') }))
       signal?.throwIfAborted()
@@ -124,7 +125,7 @@ async function titleImage(path, scene, { width, height }, signal, executablePath
   }
 }
 
-async function assemble(selected, output, signal) {
+async function assemble(selected, output, signal, onProgress) {
   const { width, height, fps } = selected[0].take
   const audio = selected.some(({ take }) => take.audio)
   check(selected.every(({ take }) => take.width === width && take.height === height && take.fps === fps), 'Scene dimensions and frame rates must match.')
@@ -135,6 +136,7 @@ async function assemble(selected, output, signal) {
   try {
     for (const { scene, take } of selected) {
       signal?.throwIfAborted()
+      onProgress?.({ phase: 'assembly', scene: scene.id })
       const start = frames
       if (scene.card) {
         const png = join(scratch, 'title.png')

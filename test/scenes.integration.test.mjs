@@ -18,9 +18,13 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id, record: { url: 'demo.html', flow: 'flow.mjs' } }))
   scenes[1].record.audio = { path: 'tone.wav' }
   const project = { defaults: { preset: 'draft', viewportWidth: 240, viewportHeight: 160 }, scenes }
-  const run = retake => recordScenes({ manifest, retake })
+  const events = []
+  const run = retake => recordScenes({ manifest, retake, onProgress: event => events.push(event) })
   await writeFile(manifest, JSON.stringify(project))
   const first = await run()
+  assert.ok(events.some(e => e.scene === 'one' && e.phase === 'capture'))
+  assert.ok(events.some(e => e.scene === 'two' && e.phase === 'export' && e.seconds > 0))
+  assert.ok(events.some(e => e.scene === 'three' && e.phase === 'assembly'))
   const bytes = await Promise.all(first.chapters.map(c => readFile(c.take)))
   scenes[1].card = { duration: 1, background: 'white' }
   await writeFile(manifest, JSON.stringify(project))

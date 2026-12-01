@@ -42,6 +42,7 @@ export async function recordPage(options = {}) {
 }
 
 async function recordFlow({ config, flow, signal, page }) {
+  config.onProgress?.({ phase: 'startup' })
   const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), signal }).catch(error => {
     signal?.throwIfAborted()
     throw error
@@ -57,7 +58,11 @@ async function recordFlow({ config, flow, signal, page }) {
   let failed = false
   try {
     // Voice starts before the browser, so a missing package or a failed model download cannot waste a take.
-    if (flow.voice) narration = await startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal })
+    if (flow.voice) {
+      config.onProgress?.({ phase: 'voice' })
+      narration = await startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal })
+    }
+    config.onProgress?.({ phase: 'prepare' })
     capture = await captureFlow({ config, flow, directory, signal, page, narration })
     const { rawPath, trace } = capture
     // Before the narration is written, so audio returned at its path is refused rather than overwritten.

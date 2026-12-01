@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process'
 import { addAbortListener } from 'node:events'
+import { createInterface } from 'node:readline'
 import { stat } from 'node:fs/promises'
 import { promisify } from 'node:util'
 
@@ -68,12 +69,18 @@ export async function verifyVideo(path, { width, height, fps }, needsAudio, sign
   return Number(video.duration)
 }
 
-export async function runCommand(command, args, options = {}) {
+export async function runCommand(command, args, { onLine, ...options } = {}) {
+  const callbackError = onLine && new AbortController()
+  if (callbackError) options.signal = options.signal ? AbortSignal.any([options.signal, callbackError.signal]) : callbackError.signal
   const windowsSignal = process.platform === 'win32' ? options.signal : undefined
   windowsSignal?.throwIfAborted()
   const run = execFileAsync(command, args, windowsSignal ? { ...options, signal: undefined } : options)
   // `input` goes to the command's standard input. A command that exits early reports its own error.
   if (options.input) run.child.stdin.on('error', () => {}).end(options.input)
+  const lines = onLine && createInterface({ input: run.child.stdout })
+  lines?.on('line', line => {
+    try { onLine(line) } catch (error) { callbackError.abort(error) }
+  })
   const closed = new Promise((resolve) => run.child.once('close', resolve))
   let termination
   const abort = windowsSignal && addAbortListener(windowsSignal, () => {
@@ -89,6 +96,7 @@ export async function runCommand(command, args, options = {}) {
   } catch (error) {
     // An abort rejects at once, but the process may take a moment to exit. Wait so cleanup does not race it.
     if (options.signal?.aborted) await closed
+    callbackError?.signal.throwIfAborted()
     if (error.code === 'ENOENT') {
       throw new TraceframeError(`${command} was not found. Install FFmpeg 5 or newer with libx264, and make sure ffmpeg and ffprobe are on your PATH.`, { code: 'FFMPEG_MISSING' })
     }
@@ -96,6 +104,7 @@ export async function runCommand(command, args, options = {}) {
     const detail = rawDetail.length > 2_000 ? `${rawDetail.slice(0, 1_900)}\n… output truncated` : rawDetail
     throw new TraceframeError(`${command} failed: ${detail}`, { code: 'COMMAND_FAILED', cause: error })
   } finally {
+    lines?.close()
     abort?.[Symbol.dispose]()
     await termination
   }
