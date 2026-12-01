@@ -4,8 +4,7 @@ import { raceAbort } from './deadline.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
 
-// The recording guide's caption recipe, drawn at the bottom of the viewport. A caption stays 32 pixels from both edges,
-// so its image, shadow included, fits the viewport at the top too.
+// Draw at the bottom of the viewport with room for the shadow at either caption position.
 const CAPTION_PAGE = `<!doctype html><style>
 body { margin: 0; background: transparent }
 #bar { position: fixed; left: 24px; right: 24px; bottom: 32px; display: flex; justify-content: center }

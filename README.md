@@ -70,7 +70,7 @@ traceframe scenes demo.json --retake checkout --progress > walkthrough.json.tmp 
 traceframe review walkthrough.json
 ```
 
-`recordScenes({ manifest, retake, onProgress, signal })` and `reviewTake({ summary, signal })` provide the same operations in JavaScript. The review lists cues and timestamps for blank screens, silence and short reading holds. See the [scene manifest example](docs/recording-flows.md#assemble-scenes-and-retake-one-chapter).
+`recordScenes({ manifest, output, retake, onProgress, signal })` and `reviewTake({ summary, signal })` provide the same operations in JavaScript. The review lists cues and timestamps for blank screens, silence and short reading holds. See the [scene manifest example](docs/recording-flows.md#assemble-scenes-and-retake-one-chapter).
 
 Pass `--progress` to `record` or `scenes` to see the current phase, elapsed capture time, scene ID during a batch, and encoded seconds during export on stderr. Standard output remains the JSON result. The recording and scene APIs accept a synchronous `onProgress(event)` callback. Before recording on a new machine, `traceframe prepare-voice` (`prepareVoice({ signal })` in JavaScript) downloads and loads the pinned voice model and exits.
 
@@ -143,7 +143,7 @@ A flow may contain at most 100 moves and 100 clicks, and each `duration`, `dwell
 
 ### What appears in the video
 
-Playwright typing and scrolling appear in the captured page. Direct `page.mouse`, `locator.click()`, and dragging calls bypass Traceframe's cursor trace and click pulses, so use its pointer helpers for visible interactions. Only the starting page is recorded; new tabs and popups do not appear in the video.
+Playwright typing and scrolling appear in the captured page. Direct `page.mouse`, `locator.click()`, and dragging calls bypass Traceframe's cursor trace and click pulses, so use its pointer helpers for visible interactions. Recording starts on the supplied page. Await `switchPage(popup)` to follow another tab in the same context.
 
 ### Have an agent create the flow
 
