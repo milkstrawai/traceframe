@@ -234,12 +234,14 @@ test('a GPU launch that fails after cancellation starts no fallback', async (t) 
 test('delivery advice distinguishes confirmed denial, fallback, intentional software and an unknown caller renderer', async () => {
   const denied = { fallbackReason: 'gpu-device-unavailable', adapter: 'Intel GPU', deviceAccess: 'permission-denied' }
   assert.match(graphicsAdvice(denied, false), /Intel GPU.*denied access.*short take/)
-  assert.doesNotMatch(graphicsAdvice({ fallbackReason: 'gpu-device-unavailable' }, false), /denied access/)
+  const unavailable = graphicsAdvice({ fallbackReason: 'gpu-device-unavailable' }, false)
+  assert.match(unavailable, /read and write a \/dev\/dri\/renderD/)
+  assert.doesNotMatch(unavailable, /denied access/)
   assert.equal(graphicsAdvice({ hardwareAccelerated: false }, false), undefined)
   assert.equal(graphicsAdvice({ hardwareAccelerated: true }, true), undefined)
   const unknown = graphicsAdvice(await inspectGraphics(null, signal), true)
   assert.match(unknown, /could not be verified/)
-  assert.doesNotMatch(unknown, /CPU/)
+  assert.doesNotMatch(unknown, /software render/i)
 })
 
 test('caller-owned graphics use a reported device name or vendor and respect intentional software mode', async () => {
@@ -257,7 +259,7 @@ test('caller-owned graphics use a reported device name or vendor and respect int
     assert.equal(result.adapter, adapter)
     const advice = graphicsAdvice(result, true)
     assert.match(advice, /If you intended to use GPU compositing/)
-    assert.doesNotMatch(advice, /rendered on the CPU/)
+    assert.match(advice, /reported a software renderer or compositor/)
     if (adapter) assert.ok(advice.includes(adapter))
   }
 })

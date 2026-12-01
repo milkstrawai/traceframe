@@ -39,7 +39,7 @@ export default async function ({ page, click, wait }) { flows++; await click(pag
     assert.ok(browsers.every(browser => !browser.isConnected()))
     const { fallbackReason, advice, hardwareAccelerated } = summary.graphics
     assert.equal(hardwareAccelerated, false)
-    assert.match(advice, /CPU.*Would you like help/)
+    assert.match(advice, /Chromium used software rendering.*Check /)
     // On Linux, the reason also depends on whether this account can open a GPU device.
     assert.ok(['software-rendering', 'gpu-device-unavailable'].includes(fallbackReason), fallbackReason)
     assert.equal(summary.clickCount, 1)

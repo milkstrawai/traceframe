@@ -25,7 +25,9 @@ In a repository clone with the development dependencies installed, use `node src
 
 For a walkthrough, start with the managed recorder at its default 2560×1600 and 60 FPS. Use `--preset macbook-14` for the native 14-inch MacBook Pro dimensions, and enable voice and captions when explaining the journey. Reserve `--preset draft` for a quick rehearsal.
 
-On a new recording setup, run one short representative action at the intended settings. Check `recorder`, `width`, `height`, `fps` and `graphics` in the JSON summary, plus a positive `lineCount` for narration. If you launch Chromium yourself, correct its scale and GPU arguments before the full take. Once the setup is verified, record directly. Save the summary with the video so you can check its settings later. If hardware acceleration was preferred and Chromium used the CPU, deliver the video and include the specific next step from `graphics.advice`.
+On a new recording setup, run one short representative action at the intended settings. Check `recorder`, `width`, `height`, `fps` and `graphics` in the JSON summary, plus a positive `lineCount` for narration. If you launch Chromium yourself, correct its scale and GPU arguments before the full take. Once the setup is verified, record directly. Save the summary with the video so you can check its settings later.
+
+If hardware acceleration was preferred and Chromium used software rendering, mention it once when delivering the video. Name the detected GPU and the cause when known, explain that motion may look less smooth, and offer to help with the next step in `graphics.advice`.
 
 Inspect the running application at the recording viewport. Pick a short journey with a visible result and known demo data. Use role, label, or test-id locators; `locator.describe()` can make errors clearer.
 

@@ -147,27 +147,27 @@ async function checkLocalRenderDevice(graphics) {
   if (denied && denied === nodes.length) graphics.deviceAccess = 'permission-denied'
 }
 
-// One delivery note, shared by both APIs and the CLI. Managed software mode needs no warning.
+// The recording summary gives the observed fallback and a next step.
 export function graphicsAdvice(graphics, callerOwned) {
   if (!graphics.fallbackReason) return undefined
   if (callerOwned && graphics.fallbackReason === 'graphics-check-unavailable') {
-    return 'GPU acceleration could not be verified for this browser. Would you like help checking its renderer before the next take?'
+    return 'GPU acceleration could not be verified. Check the renderer in chrome://gpu on the browser host.'
   }
-  const outcome = callerOwned ? 'Chromium reported software rendering in the page graphics pipeline' : 'Chromium rendered on the CPU'
-  const adapter = graphics.adapter ? ` (detected adapter: ${graphics.adapter})` : ''
+  const outcome = callerOwned ? 'Chromium reported a software renderer or compositor' : 'Chromium used software rendering'
+  const adapter = graphics.adapter ? ` (${graphics.adapter} detected)` : ''
   let action
   if (graphics.deviceAccess === 'permission-denied') {
-    action = 'The recording account was denied access to the GPU render device. Would you like help granting it access and verifying the change with a short take?'
+    action = 'The recording account was denied access to the GPU render device. Check its permissions and verify acceleration with a short take.'
   } else if (graphics.fallbackReason === 'gpu-device-unavailable') {
-    action = 'No accessible GPU render device was found. Would you like help checking whether the recording environment can access the GPU?'
+    action = 'No GPU render device was accessible. Check that the recording account can read and write a /dev/dri/renderD* device.'
   } else if (graphics.fallbackReason === 'graphics-check-unavailable') {
-    action = 'GPU acceleration could not be verified at launch. Would you like help checking Chromium’s graphics status before the next take?'
+    action = 'GPU acceleration could not be verified at launch. Check chrome://gpu with the same Chromium settings.'
   } else if (graphics.fallbackReason === 'gpu-launch-failed') {
-    action = 'The GPU-enabled Chromium launch failed. Would you like help rerunning the GPU launch with diagnostics enabled?'
+    action = 'The GPU-enabled launch failed. Rerun with DEBUG=pw:browser to inspect the launch error.'
   } else {
     action = callerOwned
-      ? 'If you intended to use GPU compositing, would you like help checking GPU access in this browser?'
-      : 'Would you like help checking Chromium’s graphics diagnostics on the recording machine?'
+      ? 'If you intended to use GPU compositing, check GPU access and Chromium launch flags on the browser host.'
+      : 'Check the compositing status and reported problems in chrome://gpu on the recording machine.'
   }
-  return `${outcome}${adapter}. Scrolling and animations may look less smooth. ${action}`
+  return `${outcome}${adapter}. ${action}`
 }
