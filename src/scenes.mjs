@@ -53,11 +53,12 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
   const destination = await realpath(output).catch(error => {
     if (error.code !== 'ENOENT') throw error
   })
-  await mkdir(cache, { recursive: true })
   const selected = []
   for (const scene of scenes) {
     signal?.throwIfAborted()
-    const take = scene.take ? await savedTake(resolve(root, scene.take)) : await selectTake(scene)
+    const settings = { ...project.defaults, ...scene.record }
+    const encoder = encoderOptions(settings)
+    const take = scene.take ? await savedTake(resolve(root, scene.take)) : await selectTake(scene, settings)
     check(resolve(take.output) !== output && (!destination || await realpath(take.output) !== destination), 'The assembled output must have a different path from each source take.')
     check([30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
     if (selected.length) {
@@ -66,26 +67,30 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     }
     const duration = await verifyVideo(take.output, take, Boolean(take.audio), signal)
     check(Math.round(duration * take.fps) === Math.round(take.duration * take.fps), 'The video duration differs from its saved summary.')
-    const settings = { ...project.defaults, ...scene.record }
     const edit = planScene(scene, take, selected.at(-1)?.edit.endFrame ?? 0)
-    selected.push({ scene, take, edit, encoder: encoderOptions(settings), browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
+    selected.push({ scene, take, edit, encoder, browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
   }
   onProgress?.({ phase: 'assembly' })
   return assemble(selected, output, encoderOptions(project.defaults ?? {}), signal, onProgress)
 
-  async function selectTake(scene) {
-    const options = { ...project.defaults, ...scene.record }
+  async function selectTake(scene, settings) {
+    const options = { ...settings }
     check(typeof options.flow === 'string' && typeof options.url === 'string', 'A recorded scene needs a flow path and URL.')
     options.flow = resolve(root, options.flow)
     if (isAbsolute(options.url) || !/^[a-z][\w+.-]*:/i.test(options.url)) options.url = pathToFileURL(resolve(root, options.url)).href
     for (const key of ['browser', 'storageState']) if (options[key]) options[key] = resolve(root, options[key])
     if (options.audio) options.audio = { ...options.audio, path: resolve(root, options.audio.path) }
-    const digest = createHash('sha256').update(JSON.stringify(options)).update(await readFile(options.flow)).digest('hex')
+    const source = await readFile(options.flow)
+    const hash = serialized => createHash('sha256').update(serialized).update(source).digest('hex')
+    const digest = hash(JSON.stringify(settings, (_, value) => {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return value
+      return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+    }))
     const pointer = join(cache, 'scene-' + scene.id + '.json')
     if (!retake.includes(scene.id)) {
       try {
         const saved = await json(pointer)
-        if (saved.digest === digest) {
+        if (saved.digest === digest || saved.digest === hash(JSON.stringify(options))) {
           const take = await savedTake(join(cache, saved.summary))
           onProgress?.({ phase: 'reuse', scene: scene.id })
           return take
@@ -95,6 +100,7 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
       }
     }
     onProgress?.({ phase: 'record', scene: scene.id })
+    await mkdir(cache, { recursive: true })
     const dir = await mkdtemp(join(cache, 'take-' + scene.id + '-'))
     const pending = pointer + '.' + randomUUID() + '.tmp'
     try {

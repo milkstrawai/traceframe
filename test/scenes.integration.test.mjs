@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -151,6 +151,28 @@ test('joins mixed encoder delays and single-frame edits on the frame clock', asy
   const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
     'stream=sample_aspect_ratio,color_primaries,color_transfer', '-of', 'json', result.output])
   assert.deepEqual(JSON.parse(stdout).streams[0], { sample_aspect_ratio: '1:1', color_primaries: 'bt709', color_transfer: 'bt709' })
+})
+
+test('reuses a take after moving a project and reordering its recording options', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-portable-'))
+  const moved = dir + '-moved'
+  t.after(() => Promise.all([dir, moved].map(path => rm(path, { recursive: true, force: true }))))
+  await writeFile(join(dir, 'flow.mjs'), 'export default async ({ wait }) => wait(0.1)')
+  const record = { flow: 'flow.mjs', url: 'data:text/html,Sample', preset: 'draft', viewportWidth: 160, viewportHeight: 120 }
+  const project = { scenes: [{ id: 'one', title: 'One', record }] }
+  await writeFile(join(dir, 'project.json'), JSON.stringify(project))
+  await recordScenes({ manifest: join(dir, 'project.json') })
+  await rename(dir, moved)
+  project.scenes[0].record = Object.fromEntries(Object.entries(record).reverse())
+  await writeFile(join(moved, 'project.json'), JSON.stringify(project))
+  const phases = []
+  const master = await recordScenes({ manifest: join(moved, 'project.json'), onProgress: event => phases.push(event.phase) })
+  assert.ok(phases.includes('reuse') && !phases.includes('record'))
+  // A saved-take-only manifest needs no cache. A regular file is an unusable cache even as root.
+  await writeFile(join(moved, 'no-cache'), '')
+  await writeFile(join(moved, 'saved.json'), JSON.stringify({ directory: 'no-cache',
+    scenes: [{ id: 'one', title: 'One', take: join(master.chapters[0].take, '..', 'summary.json') }] }))
+  await recordScenes({ manifest: join(moved, 'saved.json') })
 })
 
 test('stream copy stays on the frame clock across many fractional chapter durations', async t => {
