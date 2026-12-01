@@ -6,9 +6,23 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { filterComplexFileOption, parseFfmpegMajor, probeAudio, runCommand } from '../src/ffmpeg.mjs'
+import { filterComplexFileOption, parseFfmpegMajor, probeAudio, runCommand, verifyVideo } from '../src/ffmpeg.mjs'
 
 const banner = (version, libavutil) => `ffmpeg version ${version} Copyright (c) 2000-2025 the FFmpeg developers\nbuilt with gcc 14\nlibavutil      ${libavutil} / ${libavutil}\n`
+
+test('checks the encoded dimensions, FPS and requested audio before accepting a video', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-verify-'))
+  try {
+    const path = join(directory, 'video.mp4')
+    const video = { width: 80, height: 60, fps: 30 }
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=80x60:r=30', '-frames:v', '2', '-c:v', 'libx264', path])
+    assert.ok(await verifyVideo(path, video, false) > 0)
+    for (const change of [{ width: 160 }, { height: 120 }, { fps: 60 }]) {
+      await assert.rejects(verifyVideo(path, { ...video, ...change }, false), { code: 'OUTPUT_MISMATCH' })
+    }
+    await assert.rejects(verifyVideo(path, video, true), { code: 'OUTPUT_MISMATCH', message: /audio stream/ })
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})
 
 test('reads the major version from the ffmpeg banner', () => {
   assert.equal(parseFfmpegMajor(banner('9.0.1', '61.  1.101')), 9)

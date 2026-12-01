@@ -26,7 +26,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     let turn = Promise.resolve()
 
     // Starts a line's speech and its action together.
-    function startLine(text, { during, target, index, duration, dwell, caption, captionText }) {
+    function startLine(text, { during, target, on, index, duration, dwell, caption, captionText }) {
       flowSignal?.throwIfAborted()
       const calledAt = secondsSince(clock)
       const audio = speak(text)
@@ -57,6 +57,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
               await sleepUntil(calledAt + wordAt)
             },
           })
+          line.click = { word: on, at: pressAt }
           start = pressAt - wordAt
         }
         const samples = await audio
@@ -81,7 +82,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       if (captionText !== undefined && (typeof captionText !== 'string' || !captionText.trim())) {
         throw new TraceframeError('say() captionText must be a non-empty string.', { code: 'INVALID_FLOW' })
       }
-      const line = turn.then(() => startLine(text, { during, target, index, duration, dwell, caption, captionText }))
+      const line = turn.then(() => startLine(text, { during, target, on, index, duration, dwell, caption, captionText }))
       turn = line.then(({ speech, audio }) => Promise.allSettled([speech, audio])).catch(() => {})
       const { speech, action } = await line
       await Promise.all([speech, action])
@@ -90,15 +91,18 @@ export function createNarration({ rate, speak, drawCaptions }) {
 
   // After the take: the narration track, and with `captions`, one caption image per line and where it goes.
   async function finish({ directory, trace, viewport, scale, captions, signal }) {
-    if (!lines.length) return {}
+    if (!lines.length) {
+      console.error('traceframe: Voice was enabled but the flow spoke no lines. Call say() to record a voice-over.')
+      return {}
+    }
     const track = new Float32Array(Math.max(...lines.map((line) => Math.round(line.start * rate) + line.samples.length)))
     for (const line of lines) track.set(line.samples, Math.round(line.start * rate))
     // The result, captions and audio mix all use the same intervals on the recording clock.
-    const spoken = lines.map(({ text, captionText, start, samples, actionEndedAt }, index) => {
+    const spoken = lines.map(({ text, captionText, start, samples, actionEndedAt, click }, index) => {
       const end = start + samples.length / rate
       const overrun = Math.max(0, Math.round(((actionEndedAt ?? end) - end) * 1000) / 1000)
       if (overrun > 0) console.error(`traceframe: The during action for narration line ${index + 1} finished ${overrun} s after the line ended.`)
-      return { text, start, end, overrun, ...(captionText !== undefined ? { captionText } : {}) }
+      return { text, start, end, overrun, ...(click && { click }), ...(captionText !== undefined ? { captionText } : {}) }
     })
     const audio = { path: runFiles(directory).narration, spoken }
     await runCommand('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', String(rate), '-ac', '1', '-i', 'pipe:0', '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', audio.path], { signal, input: new Uint8Array(track.buffer) })

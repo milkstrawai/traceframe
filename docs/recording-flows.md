@@ -4,19 +4,30 @@ Use this guide yourself or give it to a coding agent with the journey you want t
 
 ## Run the example
 
-The package includes [a complete flow](../examples/recipes-flow.mjs) and [its local page](../examples/recipes.html). It types English and Arabic, waits for two simulated replies, selects a fake file, and clicks a final action in a panel below the fold, which `click` scrolls into view first. After a global installation and the [prerequisites](../README.md#prerequisites), run:
+The [narrated walkthrough](../examples/narrated-flow.mjs) opens a [local conversation demo](../examples/recipes.html). It clicks Send as the voice says “Send,” waits for the first reply to appear, then describes that reply and leaves it on screen to read. Setup happens before capture. The example uses native voice and captions.
+
+After installing the [prerequisites](../README.md#prerequisites), run these commands on macOS or Linux:
 
 ```sh
+npm install -g traceframe phonon-tts@0.7.1
 TRACEFRAME_EXAMPLES="$(npm root -g)/traceframe/examples"
+mkdir -p .traceframe
 traceframe record \
   --url "file://$TRACEFRAME_EXAMPLES/recipes.html" \
-  --flow "$TRACEFRAME_EXAMPLES/recipes-flow.mjs" \
-  --preset draft --out ./recipes.mp4
+  --flow "$TRACEFRAME_EXAMPLES/narrated-flow.mjs" \
+  --out .traceframe/walkthrough.mp4 > .traceframe/walkthrough.json.tmp && \
+  mv .traceframe/walkthrough.json.tmp .traceframe/walkthrough.json
 ```
 
-In a repository clone, run `npx traceframe record --url "file://$PWD/examples/recipes.html" --flow ./examples/recipes-flow.mjs --preset draft --out ./recipes.mp4` instead. These shell commands use macOS/Linux path syntax. The flow itself has no application dependencies, external services, or credentials.
+In a repository clone with the development dependencies installed, use `node src/cli.mjs` in place of `traceframe` and set `TRACEFRAME_EXAMPLES="$PWD/examples"`. For a silent rehearsal with typing, file selection and scrolling, use [recipes-flow.mjs](../examples/recipes-flow.mjs) with the same page and `--preset draft`.
 
 ## Prepare the journey
+
+For a walkthrough, start with the managed recorder at its default 2560×1600 and 60 FPS. Use `--preset macbook-14` for the native 14-inch MacBook Pro dimensions, and enable voice and captions when explaining the journey. Reserve `--preset draft` for a quick rehearsal.
+
+On a new recording setup, run one short representative action at the intended settings. Check `recorder`, `width`, `height`, `fps` and `graphics` in the JSON summary, plus a positive `lineCount` for narration. If you launch Chromium yourself, correct its scale and GPU arguments before the full take. Once the setup is verified, record directly. Save the summary with the video so you can check its settings later.
+
+If hardware acceleration was preferred and Chromium used software rendering, mention it once when delivering the video. Name the detected GPU and the cause when known, explain that motion may look less smooth, and offer to help with the next step in `graphics.advice`.
 
 Inspect the running application at the recording viewport. Pick a short journey with a visible result and known demo data. Use role, label, or test-id locators; `locator.describe()` can make errors clearer.
 
@@ -197,6 +208,27 @@ ffmpeg -ss 00:00:12.400 -i ./recording.mp4 \
 ```
 
 Small text, focus rings and brief glitches can disappear in the reduced samples. Extract nearby frames around a suspicious transition and check caption reading pauses, pointer motion and result holds against the flow's timing. Contact sheets and successful decoding alone do not establish readable pacing or smooth motion. An agent preparing a demonstration should complete these checks before presenting it for the human's feature review. A low `captureStats.receivedFps` does not by itself mean choppy motion: Chromium sends frames only when the page changes, so pauses between changes lower this average and raise `maxFrameGapMs`.
+
+## Record several scenes
+
+Start with one scene at a time so capture and export have the machine to themselves. Give each scene its own MP4 and run directory. Save each summary after its recording succeeds. On restart, reuse those completed videos and resume with the first unfinished scene. Independent recordings can run concurrently on separate pages if the machine has enough headroom.
+
+For an API batch, pass one `AbortSignal` to each `record()` or `recordPage()`. Have the runner abort it on interruption and await the current call before exiting. For a CLI subprocess, forward the interrupt to the Traceframe process and wait for it to exit. This lets Traceframe stop its encoder and discard the unfinished output. On POSIX, a custom FFmpeg shell wrapper should use `exec` to launch the encoder so it receives the stop signal. Close any browser you opened and stop external audio recorders in your own `finally` block. A retained raw capture can be partial. Use the successfully returned summary to identify a finished scene.
+
+## Review a narration cue or transition
+
+Save the recording summary alongside the final MP4 as in [the narrated example](#run-the-example). The [cue review script](../examples/review-cue.mjs) lists each spoken line, word-timed click, and named mark on the video clock. It opens the MP4 with the recorded filename beside the summary, falling back to the original output path if that file is absent. Add a `mark()` when your flow observes the page’s visible response.
+
+```sh
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json line 3
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json click 2
+node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json mark 1
+```
+
+Each selection prints a fresh directory beside the summary. Open `before.png` and `after.png` for the full-size frames on either side of the event, then play `replay.mp4` with sound. A line replay starts one second before speech and ends one second after it, within the available footage. A click uses its line number and centers the replay on the cursor pulse. The page can respond a few frames later. A mark uses its position in the summary's `marks` array.
+
+For the example, check that the click pulse lands on “Send,” the reply is visible when line 3 begins, and the caption leaves it readable. When a result appears late, wait for its specific visible state before calling `say()`. If a screen disappears too quickly, leave a reading hold in the flow and replay that transition after the next export.
 
 ## Check video playback
 

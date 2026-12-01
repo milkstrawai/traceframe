@@ -32,8 +32,10 @@ Usage:
 
 Options:
   --out <path>                 Output MP4 (default: traceframe.mp4)
-  --preset <standard|draft>    standard: 1280x800 CSS viewport, 2560x1600 at 60 FPS (default)
+  --app-build <label>          Identify the recorded application build in the summary
+  --preset <name>              standard: 1280x800 CSS viewport, 2560x1600 at 60 FPS (default)
                                draft: 1280x800 CSS viewport, 1280x800 at 30 FPS
+                               macbook-14: 1512x982 CSS viewport, 3024x1964 at 60 FPS
   --browser <path>             Chromium executable (or set CHROME_PATH)
   --gpu <auto|off>             Verified GPU with software fallback (default), or software only
   --storage-state <path>       Playwright storage state JSON

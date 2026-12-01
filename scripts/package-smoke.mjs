@@ -19,7 +19,15 @@ try {
   const { stdout: packed } = await run(process.execPath, [npm, 'pack', '--json', '--pack-destination', directory], { cwd: root })
   const { filename } = Object.values(JSON.parse(packed))[0]
   await writeFile(join(directory, 'package.json'), '{ "private": true, "type": "module" }\n')
-  await run(process.execPath, [npm, 'install', '--no-audit', '--no-fund', join(directory, filename)], { cwd: directory })
+  // npm run exports the allow-scripts setting. npm accepts this policy in a project's
+  // .npmrc, but rejects it as an environment override on a nested project install.
+  const installEnv = { ...process.env }
+  if (installEnv.npm_config_allow_scripts) {
+    await writeFile(join(directory, '.npmrc'), `allow-scripts=${JSON.stringify(installEnv.npm_config_allow_scripts)}\n`)
+    delete installEnv.npm_config_allow_scripts
+  }
+  const install = spec => run(process.execPath, [npm, 'install', '--no-audit', '--no-fund', spec], { cwd: directory, env: installEnv })
+  await install(join(directory, filename))
 
   const installed = join(directory, 'node_modules', 'traceframe')
   const manifest = JSON.parse(await readFile(join(installed, 'package.json'), 'utf8'))
@@ -32,7 +40,7 @@ try {
   const audio = join(directory, 'sound.wav')
   await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', audio])
   const { stdout } = await run(process.execPath, [bin,
-    'record', '--preset', 'draft',
+    'record', '--preset', 'draft', '--app-build', 'demo-42',
     '--url', pathToFileURL(join(examples, 'recipes.html')).href,
     '--flow', join(examples, 'recipes-flow.mjs'),
     '--audio', audio, '--audio-offset', '0.5',
@@ -41,6 +49,7 @@ try {
     '--out', join(directory, 'sample.mp4'),
   ], { cwd: directory })
   const summary = JSON.parse(stdout)
+  assert.equal(summary.appBuild, 'demo-42')
   assert.equal(summary.clickCount, 5)
   assert.equal(summary.moveCount, 6)
   assert.equal(summary.audio, true)
@@ -53,20 +62,43 @@ try {
   const { stdout: pageOutput } = await run(process.execPath, [join(examples, 'existing-page.mjs'), join(directory, 'existing-page.mp4')], { cwd: directory })
   const pageSummary = JSON.parse(pageOutput)
   assert.equal(pageSummary.clickCount, 2)
-  assert.equal(pageSummary.width, 1280)
-  assert.equal(pageSummary.height, 800)
+  assert.equal(pageSummary.recorder, `traceframe@${version}`)
+  assert.equal(pageSummary.width, 2560)
+  assert.equal(pageSummary.height, 1600)
+  assert.equal(pageSummary.fps, 60)
   await run('ffmpeg', ['-v', 'error', '-xerror', '-i', pageSummary.output, '-f', 'null', '-'])
 
   // Voice stops before recording until phonon-tts is installed beside Traceframe, and then narrates. Recording from
   // elsewhere, only Traceframe's own location can find it.
-  const narrated = join(directory, 'narrated.mjs')
-  await writeFile(narrated, "export const voice = true\nexport default async ({ say }) => { await say('Traceframe speaks.') }\n")
-  const narrate = () => run(process.execPath, [bin, 'record', '--preset', 'draft', '--url', 'data:text/html,<h1>Voice</h1>', '--flow', narrated, '--out', join(directory, 'narrated.mp4')], { cwd: elsewhere })
+  const narrate = () => run(process.execPath, [bin,
+    'record', '--preset', 'draft', '--url', pathToFileURL(join(examples, 'recipes.html')).href,
+    '--flow', join(examples, 'narrated-flow.mjs'), '--out', join(directory, 'narrated.mp4'),
+  ], { cwd: elsewhere })
   await assert.rejects(narrate(), ({ stderr }) => stderr.includes('[VOICE_RUNTIME_MISSING]') && stderr.includes(`npx -p traceframe -p phonon-tts@${devDependencies['phonon-tts']} traceframe record`))
-  await run(process.execPath, [npm, 'install', '--no-audit', '--no-fund', `phonon-tts@${devDependencies['phonon-tts']}`], { cwd: directory })
+  await install(`phonon-tts@${devDependencies['phonon-tts']}`)
   const narratedSummary = JSON.parse((await narrate()).stdout)
-  assert.equal(narratedSummary.lineCount, 1)
+  assert.equal(narratedSummary.lineCount, 3)
+  assert.equal(narratedSummary.clickCount, 1)
+  const [intro, send, reply] = narratedSummary.lines
+  const visible = narratedSummary.marks.find(mark => mark.name === 'reply visible')
+  assert.ok(intro.end <= send.start && send.end <= reply.start)
+  assert.ok(narratedSummary.duration - reply.end >= 1.5)
   assert.equal(narratedSummary.audio, true)
+  assert.equal(send.click.word, 'Send')
+  assert.ok(send.start <= send.click.at && send.click.at <= send.end)
+  assert.ok(send.click.at <= visible.at && visible.at <= reply.start, 'mark the reply after Send and before describing it')
+  // The Send action can outlast its speech. Its overrun is rounded to milliseconds.
+  assert.ok(visible.at <= send.end + send.overrun + 0.001, 'mark the reply while the Send action is observing it')
+  const summaryPath = join(directory, 'walkthrough.json')
+  await writeFile(summaryPath, JSON.stringify(narratedSummary))
+  const review = (...args) => run(process.execPath, [join(examples, 'review-cue.mjs'), summaryPath, ...args], { cwd: elsewhere })
+  assert.match((await review()).stdout, /click 2.*Send/)
+  const { stdout: reviewPath } = await review('click', '2')
+  for (const file of ['before.png', 'after.png', 'replay.mp4']) {
+    await run('ffmpeg', ['-v', 'error', '-xerror', '-i', join(reviewPath.trim(), file), '-f', 'null', '-'])
+  }
+  const reviewAudio = await run('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', join(reviewPath.trim(), 'replay.mp4')])
+  assert.equal(reviewAudio.stdout.trim(), 'aac')
   console.log(JSON.stringify({ package: filename, duration: summary.duration, existingPageDuration: pageSummary.duration, narratedDuration: narratedSummary.duration }))
 } finally {
   await rm(directory, { recursive: true, force: true })

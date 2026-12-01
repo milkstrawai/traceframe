@@ -5,6 +5,7 @@ import { TraceframeError } from './errors.mjs'
 export const PRESETS = {
   standard: { viewport: { width: 1280, height: 800 }, scale: 2, fps: 60 },
   draft: { viewport: { width: 1280, height: 800 }, scale: 1, fps: 30 },
+  'macbook-14': { viewport: { width: 1512, height: 982 }, scale: 2, fps: 60 },
 }
 export const DEFAULTS = {
   preset: 'standard',
@@ -74,6 +75,7 @@ function recordingConfig(options, viewport, defaults) {
   check(options.captureDiagnostics === undefined || typeof options.captureDiagnostics === 'boolean', 'Capture diagnostics must be a boolean.')
   check(video.width % 2 === 0 && video.height % 2 === 0, 'At scale 1, the viewport width and height must be even.')
 
+  if (options.appBuild !== undefined) check(typeof options.appBuild === 'string' && options.appBuild.trim(), 'App build must be a non-empty label.')
   const output = resolve(options.output ?? DEFAULTS.output)
   check(output.toLowerCase().endsWith('.mp4'), 'Output path must use the .mp4 extension.')
   const postRoll = options.postRoll ?? DEFAULTS.postRoll
@@ -84,6 +86,7 @@ function recordingConfig(options, viewport, defaults) {
 
   return {
     output,
+    appBuild: options.appBuild,
     audio: typeof options.audio === 'function' ? options.audio : createAudioConfig(options.audio, output, runDirectory),
     viewport: { ...viewport },
     video,

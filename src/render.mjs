@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
 import { easeOutCubicExpression } from './easing.mjs'
-import { probeVideoDuration, runCommand } from './ffmpeg.mjs'
+import { verifyVideo, runCommand } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -60,7 +60,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
   )
   try {
     await runCommand('ffmpeg', args, { signal })
-    const duration = await probeVideoDuration(outputTemp, signal)
+    const duration = await verifyVideo(outputTemp, config.video, Boolean(audio || narration), signal)
     if (!(Math.abs(duration - outputDuration) <= 1.5 / fps)) {
       throw new TraceframeError(`The rendered video is ${duration.toFixed(2)} seconds long, but the recording is ${outputDuration.toFixed(2)} seconds.`, { code: 'OUTPUT_MISMATCH' })
     }

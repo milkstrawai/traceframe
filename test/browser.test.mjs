@@ -5,7 +5,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { chromium } from 'playwright'
 
 import { chromiumGpuArgs } from '../src/index.mjs'
-import { inspectGraphics, launchBrowser } from '../src/browser.mjs'
+import { graphicsAdvice, inspectGraphics, launchBrowser } from '../src/browser.mjs'
 
 const hardware = { featureStatus: { gpu_compositing: 'enabled' }, auxAttributes: { glRenderer: 'ANGLE (Test GPU)' } }
 const software = { featureStatus: { gpu_compositing: 'disabled_software' }, auxAttributes: { glRenderer: 'ANGLE (SwiftShader Device)' } }
@@ -36,13 +36,18 @@ function stub(gpu = hardware) {
 }
 
 // Stands in for /dev/dri: each entry maps to whether this account can open it, and null means no such directory.
-function mockDevices(t, devices = { renderD128: true }) {
+function mockDevices(t, devices = { renderD128: true }, vendor = '') {
   t.mock.method(fs, 'readdir', async path => {
+    if (path === '/sys/class/drm') return vendor ? ['card1'] : []
     if (path !== '/dev/dri' || !devices) throw new Error('ENOENT')
     return Object.keys(devices)
   })
   t.mock.method(fs, 'access', async (path, mode) => {
-    if (mode !== (fs.constants.R_OK | fs.constants.W_OK) || !devices[path.split('/dev/dri/')[1]]) throw new Error('EACCES')
+    if (mode !== (fs.constants.R_OK | fs.constants.W_OK) || !devices[path.split('/dev/dri/')[1]]) throw Object.assign(new Error('access denied'), { code: 'EACCES' })
+  })
+  t.mock.method(fs, 'readFile', async path => {
+    assert.match(path, /^\/sys\/class\/drm\/card\d+\/device\/vendor$/)
+    return vendor
   })
   syncBuiltinESMExports()
   t.after(() => { t.mock.restoreAll(); syncBuiltinESMExports() })
@@ -82,16 +87,16 @@ const failures = [
   ...renderers.map(renderer => ({ name: `the ${renderer} renderer`, gpu: { ...hardware, auxAttributes: { glRenderer: renderer } }, reason: 'software-rendering' })),
   { name: 'disabled compositing', gpu: software, reason: 'software-rendering' },
   { name: 'software rendering with one of two render nodes accessible', gpu: software, devices: { renderD128: false, renderD129: true }, reason: 'software-rendering' },
-  { name: 'software rendering without an accessible render node', gpu: software, devices: { card1: true, renderD128: false }, reason: deviceUnavailable },
-  { name: 'software rendering without /dev/dri', gpu: software, devices: null, reason: deviceUnavailable },
+  { name: 'software rendering without an accessible render node', gpu: software, devices: { card1: true, renderD128: false }, vendor: '0x8086', reason: deviceUnavailable, details: linux ? { adapter: 'Intel GPU', deviceAccess: 'permission-denied' } : {} },
+  { name: 'software rendering with a detected GPU but no /dev/dri', gpu: software, devices: null, vendor: '0x10de', reason: deviceUnavailable, details: linux ? { adapter: 'NVIDIA GPU' } : {} },
   // Other failures keep their reason even without GPU devices.
   { name: 'missing graphics metadata', gpu: { featureStatus: { gpu_compositing: 'enabled' } }, devices: null, reason: 'graphics-check-unavailable' },
   { name: 'a failed graphics check', check: async () => { throw new Error('Unsupported protocol') }, devices: null, reason: 'graphics-check-unavailable' },
-  { name: 'a failed GPU launch', launch: new Error('GPU unavailable'), devices: null, reason: 'gpu-launch-failed' },
+  { name: 'a failed GPU launch', launch: new Error('GPU unavailable'), devices: null, vendor: '0x1002', reason: 'gpu-launch-failed', details: linux ? { adapter: 'AMD GPU' } : {} },
 ]
 for (const failure of failures) {
   test(`auto falls back to software once after ${failure.name}`, async (t) => {
-    mockDevices(t, failure.devices)
+    mockDevices(t, failure.devices, failure.vendor)
     const first = stub(failure.gpu), second = stub()
     if (failure.check) first.session.send = failure.check
     const launch = t.mock.method(chromium, 'launch', async () => {
@@ -101,7 +106,7 @@ for (const failure of failures) {
     })
     const result = await launchBrowser(config, { handleSignals: true, signal })
     assert.equal(result.browser, second.browser)
-    assert.deepEqual(result.graphics, { hardwareAccelerated: false, fallbackReason: failure.reason })
+    assert.deepEqual(result.graphics, { hardwareAccelerated: false, fallbackReason: failure.reason, ...failure.details })
     assert.deepEqual(launch.mock.calls.map(call => call.arguments[0].args), [gpuArgs, softwareArgs])
     assert.equal(first.calls.closes, failure.launch ? 0 : 1)
     assert.equal(second.calls.closes, 0)
@@ -224,4 +229,37 @@ test('a GPU launch that fails after cancellation starts no fallback', async (t) 
   const launch = t.mock.method(chromium, 'launch', async () => { controller.abort(reason); throw new Error('browser closed during launch') })
   await assert.rejects(launchBrowser(config, { handleSignals: true, signal: controller.signal }), error => error === reason)
   assert.equal(launch.mock.callCount(), 1)
+})
+
+test('delivery advice distinguishes confirmed denial, fallback, intentional software and an unknown caller renderer', async () => {
+  const denied = { fallbackReason: 'gpu-device-unavailable', adapter: 'Intel GPU', deviceAccess: 'permission-denied' }
+  assert.match(graphicsAdvice(denied, false), /Intel GPU.*denied access.*short take/)
+  const unavailable = graphicsAdvice({ fallbackReason: 'gpu-device-unavailable' }, false)
+  assert.match(unavailable, /read and write a \/dev\/dri\/renderD/)
+  assert.doesNotMatch(unavailable, /denied access/)
+  assert.equal(graphicsAdvice({ hardwareAccelerated: false }, false), undefined)
+  assert.equal(graphicsAdvice({ hardwareAccelerated: true }, true), undefined)
+  const unknown = graphicsAdvice(await inspectGraphics(null, signal), true)
+  assert.match(unknown, /could not be verified/)
+  assert.doesNotMatch(unknown, /software render/i)
+})
+
+test('caller-owned graphics use a reported device name or vendor and respect intentional software mode', async () => {
+  for (const [devices, adapter] of [
+    [[{ vendorId: 0, deviceString: 'Mali-G76' }], 'Mali-G76'],
+    [[{ vendorId: 0x13b5, vendorString: 'ARM', deviceString: '' }], 'ARM'],
+    [[{ vendorId: 0, vendorString: 'Qualcomm', deviceString: '' }], 'Qualcomm'],
+    [[{ vendorId: 0, vendorString: 'ARM', deviceString: 'llvmpipe' }], 'ARM'],
+    [[{ vendorId: 0x8086, deviceString: 'ANGLE (Mesa, llvmpipe)' }], 'Intel GPU'],
+    [[{ vendorId: 0xffff, vendorString: 'Google Inc. (Google)', deviceString: 'SwiftShader' }], undefined],
+    [[{ vendorId: 0, vendorString: 'Mesa/X.org', deviceString: '' }], undefined],
+    [[{ vendorString: 'ARM' }, { deviceString: 'Mali-G76' }], 'Mali-G76'],
+  ]) {
+    const result = await inspectGraphics(stub({ ...software, devices }).browser, signal)
+    assert.equal(result.adapter, adapter)
+    const advice = graphicsAdvice(result, true)
+    assert.match(advice, /If you intended to use GPU compositing/)
+    assert.match(advice, /reported a software renderer or compositor/)
+    if (adapter) assert.ok(advice.includes(adapter))
+  }
 })

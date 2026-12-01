@@ -1,8 +1,10 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 import { createAudioConfig, createConfig, createPageConfig } from './config.mjs'
+import { graphicsAdvice } from './browser.mjs'
 import { captureFlow } from './capture.mjs'
 import { addDiagnostics, retainedFile } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
@@ -11,6 +13,7 @@ import { renderVideo } from './render.mjs'
 import { TraceframeError } from './errors.mjs'
 import { startVoice } from './voice.mjs'
 
+const { version } = createRequire(import.meta.url)('../package.json')
 const activePages = new WeakSet()
 
 export async function record(options = {}) {
@@ -38,7 +41,10 @@ export async function recordPage(options = {}) {
 }
 
 async function recordFlow({ config, flow, signal, page }) {
-  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice) })
+  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), signal }).catch(error => {
+    signal?.throwIfAborted()
+    throw error
+  })
   let audio = typeof config.audio === 'function' ? undefined : config.audio
   if (audio) await probeAudio(audio.path, signal)
   await mkdir(dirname(config.output), { recursive: true })
@@ -64,7 +70,10 @@ async function recordFlow({ config, flow, signal, page }) {
     await narration?.close()
     const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: narrated.captions })
     const lines = narrated.audio?.spoken ?? []
+    const advice = graphicsAdvice(capture.graphics, Boolean(page))
     return {
+      recorder: `traceframe@${version}`,
+      ...(config.appBuild !== undefined && { appBuild: config.appBuild }),
       output: config.output,
       width: config.video.width,
       height: config.video.height,
@@ -75,7 +84,7 @@ async function recordFlow({ config, flow, signal, page }) {
       moveCount: trace.moves.length,
       clickCount: trace.clicks.length,
       ...(narration ? { lineCount: lines.length, lines } : {}),
-      graphics: capture.graphics,
+      graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
       runDirectory: config.runDirectory,
       ...(audio || narrated.audio ? { audio: true } : {}),
       ...(capture.captureStats ? { captureStats: capture.captureStats } : {}),

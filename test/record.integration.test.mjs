@@ -4,7 +4,8 @@ import { ChildProcess } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 import { record } from '../src/index.mjs'
@@ -49,6 +50,52 @@ test('an already aborted signal stops before the flow file is loaded', async () 
     const reason = new Error('stop')
     await assert.rejects(record({ ...options, signal: AbortSignal.abort(reason) }), (error) => error === reason)
     assert.equal(existsSync(join(fixtures, 'started')), false)
+  })
+})
+
+test('aborting during startup waits for every FFmpeg probe to exit and preserves the reason', {
+  skip: process.platform === 'win32', timeout: 15_000,
+}, async (t) => {
+  await withRecording('export default () => {}', async ({ options, fixtures, temp, outputDirectory }) => {
+    const fakeFfmpeg = `#!/bin/sh
+case "$1:$2" in
+  -version:) echo 'ffmpeg version 7.0'; exit 0 ;;
+  -hide_banner:-encoders) echo libx264; exit 0 ;;
+esac
+echo "$$" > "\${0%/*}/$1$2.pid"
+exec sleep 8
+`
+    // The fast probes exit first. Returning before this one closes would leave its PID alive.
+    const fakeFfprobe = `#!/usr/bin/env node
+process.on('SIGTERM', () => setTimeout(() => process.exit(0), 400))
+require('node:fs').writeFileSync(__dirname + '/-version.pid', String(process.pid))
+setTimeout(() => {}, 8000)
+`
+    await writeFile(join(fixtures, 'ffmpeg'), fakeFfmpeg, { mode: 0o755 })
+    await writeFile(join(fixtures, 'package.json'), '{"type":"commonjs"}')
+    await writeFile(join(fixtures, 'ffprobe'), fakeFfprobe, { mode: 0o755 })
+    const previousPath = process.env.PATH
+    process.env.PATH = fixtures + delimiter + previousPath
+    const controller = new AbortController()
+    const reason = new Error('stop during startup')
+    try {
+      const recording = assert.rejects(record({ ...options, signal: controller.signal }), error => error === reason)
+      const paths = ['-hide_banner-devices.pid', '-hide_banner-filters.pid', '-version.pid'].map(name => join(fixtures, name))
+      while (!paths.every(path => existsSync(path))) await delay(10, undefined, { signal: t.signal })
+      const cancelledAt = performance.now()
+      controller.abort(reason)
+      await recording
+      assert.ok(performance.now() - cancelledAt < 3_000, 'startup waited for a slow probe')
+      for (const path of paths) {
+        const pid = Number(await readFile(path, 'utf8'))
+        assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' })
+      }
+      assert.deepEqual(await readdir(temp), [])
+      assert.deepEqual(await readdir(outputDirectory), [])
+    } finally {
+      controller.abort(reason)
+      process.env.PATH = previousPath
+    }
   })
 })
 

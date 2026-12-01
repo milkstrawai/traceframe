@@ -23,6 +23,12 @@ test('applies the draft preset', () => {
   assert.deepEqual([config.viewport, config.video, config.scale], [{ width: 1280, height: 800 }, { width: 1280, height: 800, fps: 30 }, 1])
 })
 
+test('the 14-inch MacBook Pro preset captures native pixels at 60 FPS', () => {
+  const config = createConfig({ ...base, preset: 'macbook-14' })
+  assert.deepEqual(config.viewport, { width: 1512, height: 982 })
+  assert.deepEqual(config.video, { width: 3024, height: 1964, fps: 60 })
+})
+
 test('sizes the video as the viewport times the scale', () => {
   const config = createConfig({ ...base, preset: 'draft', scale: 2 })
   assert.deepEqual(config.video, { width: 2560, height: 1600, fps: 30 })
@@ -42,6 +48,14 @@ test('accepts numbers only', () => {
   assert.throws(() => createConfig({ ...base, scale: '2' }), /Scale must be 1 or 2/)
   assert.throws(() => createConfig({ ...base, fps: '60' }), /FPS must be 30 or 60/)
   assert.throws(() => createConfig({ ...base, flowTimeout: '300' }), /Flow timeout must be more than 0 seconds/)
+})
+
+test('both recording paths accept an optional app build label', () => {
+  for (const configure of [options => createConfig({ ...base, ...options }), options => createPageConfig({ page, ...options })]) {
+    assert.equal(configure({}).appBuild, undefined)
+    assert.equal(configure({ appBuild: 'demo-42' }).appBuild, 'demo-42')
+    for (const appBuild of ['', '  ', 42]) assert.throws(() => configure({ appBuild }), { code: 'INVALID_CONFIG' })
+  }
 })
 
 test('capture quality and diagnostics are explicit settings for both recording APIs', () => {
