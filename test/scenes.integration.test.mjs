@@ -48,3 +48,29 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   const resumed = await run()
   assert.deepEqual(resumed.chapters.map(c => c.take), second.chapters.map(c => c.take))
 })
+
+test('cuts named waits on frame boundaries and holds the last kept picture', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-edit-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const input = join(dir, 'sample.mp4')
+  await runCommand('ffmpeg', ['-v','error','-f','lavfi','-i','testsrc2=s=160x120:r=30:d=3','-f','lavfi','-i','sine=d=3','-c:v','libx264','-c:a','aac',input])
+  const take = { output: input, width: 160, height: 120, duration: 3, fps: 30, audio: true,
+    marks: [{name:'wait',at:1},{name:'ready',at:2}], lines: [{text:'Done',start:2.1,end:2.6,click:{word:'Done',at:2.2}}] }
+  await writeFile(join(dir,'take.json'),JSON.stringify(take))
+  const scene = { id:'demo', title:'Demo', take:'take.json', cuts:[['wait','ready']], endHold:1 }
+  const manifest = join(dir,'project.json')
+  await writeFile(manifest,JSON.stringify({scenes:[scene]}))
+  const s = await recordScenes({manifest})
+  assert.equal(s.duration,3)
+  assert.deepEqual(s.marks,[{name:'ready',at:1,scene:'demo'}])
+  assert.ok(Math.abs(s.lines[0].click.at-1.2)<1e-6)
+  const {stdout} = await runCommand('ffmpeg',['-v','error','-i',s.output,'-map','0:v','-f','framemd5','-'])
+  const frames = stdout.split('\n').filter(x=>x.startsWith('0,')).map(x=>x.split(',').at(-1).trim())
+  assert.equal(frames.length,90)
+  const { stderr } = await runCommand('ffmpeg', ['-hide_banner', '-i', s.output, '-vf', 'freezedetect=n=-45dB:d=0.8', '-an', '-f', 'null', '-'])
+  const freeze = stderr.match(/freeze_start: ([\d.]+)/)
+  assert.ok(freeze && Math.abs(Number(freeze[1]) - 2) < 0.1, 'the last second shows the held result')
+  scene.cuts=[[2.2,2.4]]
+  await writeFile(manifest,JSON.stringify({scenes:[scene]}))
+  await assert.rejects(recordScenes({manifest}), /splits a narration line/)
+})

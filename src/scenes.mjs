@@ -142,12 +142,34 @@ async function assemble(selected, output, signal) {
         await part(['-loop', '1', '-framerate', String(fps), '-i', png], Math.max(1, Math.round(scene.card.duration * fps)), false, true)
       }
       const contentStart = frames / fps
-      await part(['-i', take.output], Math.round(take.duration * fps), take.audio, false)
-      for (const mark of take.marks ?? []) marks.push({ ...mark, scene: scene.id, at: contentStart + mark.at })
-      for (const line of take.lines ?? []) lines.push({
-        ...line, scene: scene.id, start: contentStart + line.start, end: contentStart + line.end,
-        ...(line.click && { click: { ...line.click, at: contentStart + line.click.at } }),
-      })
+      const total = Math.round(take.duration * fps)
+      const ranges = keptRanges(take, scene.cuts ?? [])
+      for (const [from, to] of ranges) {
+        const offset = frames / fps - from / fps
+        const seek = from ? ['-ss', String(from / fps)] : []
+        await part([...seek, '-i', take.output], to - from, take.audio, from !== 0 || to !== total)
+        for (const mark of take.marks ?? []) {
+          if (mark.at >= from / fps && (mark.at < to / fps || (to === total && mark.at === to / fps))) {
+            marks.push({ ...mark, scene: scene.id, at: offset + mark.at })
+          }
+        }
+        for (const line of take.lines ?? []) {
+          if (line.end <= from / fps || line.start >= to / fps) continue
+          check((from === 0 || line.start >= from / fps) && (to === total || line.end <= to / fps), 'A cut splits a narration line. Move the cut outside the spoken interval.')
+          lines.push({
+            ...line, scene: scene.id, start: offset + line.start, end: offset + line.end,
+            overrun: Math.max(0, Math.min(line.end + (line.overrun ?? 0), to / fps) - line.end),
+            ...(line.click && { click: { ...line.click, at: offset + line.click.at } }),
+          })
+        }
+      }
+      const hold = scene.endHold ?? 0
+      check(Number.isFinite(hold) && hold >= 0, 'endHold must be a nonnegative number of seconds.')
+      if (Math.round(hold * fps)) {
+        const last = ranges.at(-1)[1] - 1
+        await part(['-ss', String(last / fps), '-i', take.output], Math.round(hold * fps), false, true,
+          ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + hold])
+      }
       chapters.push({ id: scene.id, title: scene.title, start: start / fps, contentStart, end: frames / fps, take: take.output })
       metadata.push('[CHAPTER]', 'TIMEBASE=1/' + fps, 'START=' + start, 'END=' + frames, 'title=' + scene.title.replace(/[\\;#=]/g, '\\$&'))
     }
@@ -168,16 +190,46 @@ async function assemble(selected, output, signal) {
 
   // Copy complete video takes. Normalize audio to exact sample counts before joining, so AAC
   // encoder priming occurs only once and silent scenes retain their place on the soundtrack.
-  async function part(input, count, hasAudio, encode) {
+  async function part(input, count, hasAudio, encode, videoFilters = []) {
     const name = 'part-' + files.length + '.mov'
     const args = ['-v', 'error', ...input]
     if (audio && !hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo')
     args.push('-map', '0:v:0', '-t', String(count / fps), '-c:v', encode ? 'libx264' : 'copy')
-    if (encode) args.push('-pix_fmt', 'yuv420p', '-crf', '18', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709')
+    if (encode) args.push(...videoFilters, '-pix_fmt', 'yuv420p', '-crf', '18', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709')
     if (audio) args.push('-map', hasAudio ? '0:a:0' : '1:a:0', '-af', 'aresample=48000,apad,atrim=end_sample=' + (count * 48000 / fps), '-ac', '2', '-c:a', 'pcm_s16le')
     args.push('-video_track_timescale', String(fps * 1000), join(scratch, name))
     await runCommand('ffmpeg', args, { signal })
     files.push('file ' + name, 'duration ' + (count / fps).toFixed(9))
     frames += count
   }
+}
+
+// Edits use integer frame boundaries on the original take. Marks make a cut portable
+// to a retake whose backend wait lasted a different number of seconds.
+function keptRanges(take, cuts) {
+  check(Array.isArray(cuts), 'Scene cuts must be an array of [from, to] pairs.')
+  const total = Math.round(take.duration * take.fps)
+  function frame(value) {
+    if (typeof value === 'string') {
+      const matches = (take.marks ?? []).filter(mark => mark.name === value)
+      check(matches.length === 1, 'A cut must name exactly one mark: ' + value)
+      value = matches[0].at
+    }
+    check(Number.isFinite(value) && value >= 0 && value <= take.duration, 'Cut endpoints must be seconds within the take or names of marks.')
+    return Math.round(value * take.fps)
+  }
+  const ranges = []
+  let cursor = 0
+  const removed = cuts.map(cut => {
+    check(Array.isArray(cut) && cut.length === 2, 'A cut needs two endpoints.')
+    return cut.map(frame)
+  }).sort((a, b) => a[0] - b[0])
+  for (const [from, to] of removed) {
+    check(from >= cursor && from < to, 'Cuts must be nonoverlapping and at least one frame long.')
+    if (from > cursor) ranges.push([cursor, from])
+    cursor = to
+  }
+  if (cursor < total) ranges.push([cursor, total])
+  check(ranges.length, 'A scene must keep at least one frame.')
+  return ranges
 }
