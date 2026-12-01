@@ -1112,3 +1112,20 @@ for (const nested of [false, true]) {
     })
   })
 }
+
+test('re-aims once at a moving control before pressing and never double-submits', async () => {
+  for (const shifts of [1, 2]) {
+    await withPage('<button style="position:absolute;left:100px;top:100px">Submit</button>', async ({ page, api, trace }) => {
+      await page.locator('button').evaluate((button, remaining) => {
+        window.presses = 0
+        button.onpointerenter = () => { if (remaining-- > 0) button.style.left = button.offsetLeft + 140 + 'px' }
+        button.onpointerdown = () => window.presses++
+      }, shifts)
+      const click = api.click(page.getByRole('button'), { duration: 0.05, dwell: 0 })
+      if (shifts === 1) await click
+      else await assert.rejects(click, { code: 'FLOW_TARGET_MOVED' })
+      assert.equal(await page.evaluate(() => window.presses), shifts === 1 ? 1 : 0)
+      assert.equal(trace.clicks.length, shifts === 1 ? 1 : 0)
+    })
+  }
+})

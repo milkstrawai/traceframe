@@ -110,16 +110,25 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
   const press = withHandles(async (handles, locator, options = {}, line = {}) => {
     assertBelowLimit(trace.clicks, LIMITS.maxClicks, 'click')
     const dwell = durationSeconds(options.dwell ?? DWELL_SECONDS, 'click dwell', { allowZero: true })
-    const point = await moveTo(locator, options.duration, 'click', handles)
-    await sleep(dwell * 1000)
-    await line.beforePress?.()
-    // Hold on to this element: a control may rename or hide itself once it is pressed.
-    const element = await locator.elementHandle({ signal })
-    handles.push(element)
-    await element.waitForElementState('enabled', { signal }).catch((error) => {
-      throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
+    async function preparePress() {
+      const point = await moveTo(locator, options.duration, 'click', handles)
+      await sleep(dwell * 1000)
+      await line.beforePress?.()
+      // Hold on to this element: a control may rename or hide itself once it is pressed.
+      const element = await locator.elementHandle({ signal })
+      handles.push(element)
+      await element.waitForElementState('enabled', { signal }).catch((error) => {
+        throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
+      })
+      await assertReceivesPointer(element, locator, point, handles)
+      return { point, element }
+    }
+    const { point, element } = await preparePress().catch(error => {
+      signal?.throwIfAborted()
+      line.signal?.throwIfAborted()
+      if (error.code !== 'FLOW_TARGET_MOVED') throw error
+      return preparePress()
     })
-    await assertReceivesPointer(element, locator, point, handles)
     const at = secondsSince(clock)
     signal?.throwIfAborted()
     line.signal?.throwIfAborted()
