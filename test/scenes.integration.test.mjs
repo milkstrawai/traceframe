@@ -119,3 +119,53 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
   await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
   await assert.rejects(recordScenes({ manifest }), /splits a narration line/)
 })
+
+test('joins mixed encoder delays and single-frame edits on the frame clock', async t => {
+  const dir = await mkdtemp(join(tmpdir(), "traceframe-join-'"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const scenes = []
+  for (const [id, color] of [['fast', 'red'], ['ultrafast', 'blue']]) {
+    const output = join(dir, id + '.mp4')
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=160x120:r=30',
+      '-frames:v', '23', '-c:v', 'libx264', '-preset', id, output])
+    await writeFile(join(dir, id + '.json'), JSON.stringify({ output, width: 160, height: 120, fps: 30, duration: 23 / 30 }))
+    scenes.push({ id, title: id, take: id + '.json' })
+  }
+  const manifest = join(dir, 'project.json')
+  async function assemble(sequence) {
+    await writeFile(manifest, JSON.stringify({ scenes: sequence }))
+    return recordScenes({ manifest })
+  }
+  for (const sequence of [scenes, [...scenes].reverse()]) {
+    const result = await assemble(sequence)
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', result.output, '-vf', 'scale=1:1',
+      '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+    assert.equal(stdout.length, 46 * 3)
+    for (let frame = 0; frame < 46; frame++) {
+      const red = sequence[frame < 23 ? 0 : 1].id === 'fast'
+      assert.ok(stdout[3 * frame + (red ? 0 : 2)] > 200)
+    }
+  }
+  const result = await assemble([{ ...scenes[0], card: { duration: 1 / 30 }, cuts: [[0, 22 / 30]], endHold: 1 }])
+  assert.equal(Math.round(result.duration * 30), 32)
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    'stream=sample_aspect_ratio,color_primaries,color_transfer', '-of', 'json', result.output])
+  assert.deepEqual(JSON.parse(stdout).streams[0], { sample_aspect_ratio: '1:1', color_primaries: 'bt709', color_transfer: 'bt709' })
+})
+
+test('stream copy stays on the frame clock across many fractional chapter durations', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-many-scenes-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const output = join(dir, 'sample.mp4')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=32x32:r=60',
+    '-frames:v', '20', '-c:v', 'libx264', '-video_track_timescale', '60000', output])
+  await writeFile(join(dir, 'take.json'), JSON.stringify({ output, width: 32, height: 32, fps: 60, duration: 20 / 60 }))
+  const scenes = Array.from({ length: 30 }, (_, index) => ({ id: 's' + index, title: 'Part ' + index, take: 'take.json' }))
+  const manifest = join(dir, 'project.json')
+  await writeFile(manifest, JSON.stringify({ scenes }))
+  const result = await recordScenes({ manifest })
+  assert.equal(result.duration, 10)
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', result.output])
+  assert.deepEqual(JSON.parse(stdout).streams[0], { nb_frames: '600', avg_frame_rate: '60/1' })
+})
