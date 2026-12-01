@@ -86,6 +86,8 @@ Both automatic scrolling and `scroll(target)` can move the outer page, which clo
 
 To show a result without a pointer action, use `await scroll(result)`. For a result taller than the view, use `await scroll(result, { block: 'start' })` to show its heading or `{ block: 'end' }` to show its final rows.
 
+Pass `duration` in seconds to pace a scroll, for example `await scroll(heading, { block: 'start', duration: 1.2 })`. Zero jumps to the alignment immediately. Omit the option to use Chromium's smooth scroll. The timed movement includes nested scroll panels and same-origin frame ancestors. Chromium controls any movement outside a cross-origin frame. The helper waits for layout to settle after the movement.
+
 While rows are arriving, scroll a heading whose size and position stay stable, for example `await scroll(resultHeading, { block: 'start' })`. To align the whole result, wait until its size settles.
 
 Focus a field visibly, then type with a delay in milliseconds:
@@ -374,7 +376,7 @@ Save a JSON manifest next to the flow files. Each scene has a stable ID and a ch
 
 Run `traceframe scenes demo.json` to record missing scenes sequentially and assemble them. Run `traceframe scenes demo.json --retake setup` to replace just that take. The API is `recordScenes({ manifest, output, retake, signal })`. The returned summary includes chapter IDs, source takes, content starts, marks and narration on the assembled timeline. Chapters are embedded in the MP4. Each optional card shows the scene title on a black or white background for the requested seconds.
 
-The manifest can mix new recordings and saved Traceframe summaries with matching dimensions and FPS. Keep an archived MP4 beside its summary. Completed takes survive interruption and failed assembly. Changes to the recording options or the flow file select a fresh take. Change `appBuild` or request a retake when the app, imported helpers or fixtures change. Changing chapter titles or scene order reuses the takes. Older takes remain in the project directory for review.
+The manifest can mix new recordings and saved Traceframe summaries with matching dimensions and FPS. Keep an archived MP4 beside its summary. Completed takes survive interruption and failed assembly. Changes to the recording options or the flow file select a fresh take. Change `appBuild` or request a retake when the app, imported helpers or fixtures change. Changing chapter titles or scene order reuses the takes. Older takes remain in the project directory for review. A truthy `record.runDirectory` keeps raw files under that take's own `raw/` directory, including on failure. Set `defaults.crf`, `defaults.encoderPreset` and `defaults.encoderThreads` to control recording and the encoding of title cards, cuts and holds. Complete scene video is copied into the master.
 
 ### Cut waits and hold the result
 
@@ -401,5 +403,3 @@ export default async function ({ page, click, switchPage }) {
   await switchPage(page)
 }
 ```
-
-Pass `duration` in seconds to pace a scroll, for example `await scroll(heading, { block: 'start', duration: 1.2 })`. Zero jumps to the alignment immediately. Omit the option to use Chromium's smooth scroll. The timed movement includes nested scroll panels and same-origin frame ancestors. Chromium controls any movement outside a cross-origin frame. The helper waits for layout to settle after the movement.

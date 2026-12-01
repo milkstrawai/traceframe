@@ -35,7 +35,8 @@ try {
   const examples = join(installed, 'examples')
   const { version, devDependencies } = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
   assert.equal((await run(process.execPath, [bin, '--version'])).stdout, `${version}\n`)
-  assert.equal((await run(process.execPath, ['--input-type=module', '-e', 'const { record, recordPage } = await import("traceframe"); console.log(typeof record, typeof recordPage)'], { cwd: directory })).stdout, 'function function\n')
+  const apiCheck = 'import * as api from "traceframe"; console.log(["record", "recordPage", "recordScenes", "reviewTake", "prepareVoice"].every(key => typeof api[key] === "function"))'
+  assert.equal((await run(process.execPath, ['--input-type=module', '-e', apiCheck], { cwd: directory })).stdout, 'true\n')
 
   const audio = join(directory, 'sound.wav')
   await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', audio])
@@ -99,6 +100,18 @@ try {
   }
   const reviewAudio = await run('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name', '-of', 'csv=p=0', join(reviewPath.trim(), 'replay.mp4')])
   assert.equal(reviewAudio.stdout.trim(), 'aac')
+  const project = join(directory, 'scenes.json')
+  await writeFile(project, JSON.stringify({ output: 'master.mp4', scenes: [{ id: 'reply', title: 'Review the reply', take: 'walkthrough.json' }] }))
+  const assembly = await run(process.execPath, [bin, 'scenes', project, '--progress'], { cwd: elsewhere })
+  assert.match(assembly.stderr, /reply assembly/)
+  const master = JSON.parse(assembly.stdout)
+  assert.equal(master.chapters[0].id, 'reply')
+  assert.equal(master.lineCount, 3)
+  const masterSummary = join(directory, 'master.json')
+  await writeFile(masterSummary, assembly.stdout)
+  const report = JSON.parse((await run(process.execPath, [bin, 'review', masterSummary], { cwd: elsewhere })).stdout)
+  assert.ok(report.cues.some(cue => cue.kind === 'click' && cue.text === 'Send'))
+  assert.ok(report.findings.every(finding => finding.kind !== 'decode-error'))
   console.log(JSON.stringify({ package: filename, duration: summary.duration, existingPageDuration: pageSummary.duration, narratedDuration: narratedSummary.duration }))
 } finally {
   await rm(directory, { recursive: true, force: true })

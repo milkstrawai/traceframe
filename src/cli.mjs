@@ -62,7 +62,8 @@ ${OPTION_HELP.join('\n')}
 The flow module must export a default function. It may also export
 ready({ page, signal }) to establish state before capture and initialPointer
 { x, y } to set where the cursor starts.
-The flow helpers are move(), hover(), click(), scroll(), mark(), wait(), and say().
+The flow helpers are move(), hover(), click(), scroll(), switchPage(), mark(),
+wait(), caption(), and say().
 Export voice = true to speak and caption each say() line. Voice needs
 phonon-tts beside Traceframe, not in your project: run
 \`npx -p traceframe -p phonon-tts@${PHONON_VERSION} traceframe record ...\`, or
@@ -101,18 +102,19 @@ function describePreset(name) {
 
 async function main() {
   const args = process.argv.slice(2)
-  if (args[0] === 'prepare-voice' && !args.includes('--help')) {
+  if (args.includes('--help') || args.includes('-h')) return process.stdout.write(HELP)
+  if (args[0] === 'prepare-voice') {
     if (args.length !== 1) throw new Error('Usage: traceframe prepare-voice')
     const result = await prepareVoice({ signal: interruption.signal })
     return process.stdout.write(JSON.stringify(result) + '\n')
   }
-  if (args[0] === 'review' && !args.includes('--help')) {
+  if (args[0] === 'review') {
     if (args.length !== 2) throw new Error('Expected a recording summary path.')
     const report = await reviewTake({ summary: args[1], signal: interruption.signal })
     if (report.findings.some(finding => finding.kind === 'decode-error')) process.exitCode = 1
     return process.stdout.write(JSON.stringify(report) + '\n')
   }
-  if (args[0] === 'scenes' && !args.includes('--help')) {
+  if (args[0] === 'scenes') {
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
       progress: { type: 'boolean' }, out: { type: 'string' }, retake: { type: 'string', multiple: true },
     } })
