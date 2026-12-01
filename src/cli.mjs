@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util'
 import { DEFAULTS, PRESETS } from './config.mjs'
 import { LIMITS } from './flow.mjs'
 import { formatFailure } from './diagnostics.mjs'
+import { reviewTake } from './review.mjs'
 import { recordScenes } from './scenes.mjs'
 import { record } from './record.mjs'
 import { PHONON_VERSION } from './voice.mjs'
@@ -47,6 +48,7 @@ Record a scripted Chromium flow and render a smooth cursor and click pulse.
 
 Usage:
   traceframe record --url <url> --flow <flow.mjs> [--out <video.mp4>] [options]
+  traceframe review <summary.json>
   traceframe scenes <manifest.json> [--out <video.mp4>] [--retake <scene-id> ...]
 
 Options:
@@ -94,6 +96,12 @@ function describePreset(name) {
 
 async function main() {
   const args = process.argv.slice(2)
+  if (args[0] === 'review' && !args.includes('--help')) {
+    if (args.length !== 2) throw new Error('Expected a recording summary path.')
+    const report = await reviewTake({ summary: args[1], signal: interruption.signal })
+    if (report.findings.some(finding => finding.kind === 'decode-error')) process.exitCode = 1
+    return process.stdout.write(JSON.stringify(report) + '\n')
+  }
   if (args[0] === 'scenes' && !args.includes('--help')) {
     const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
       out: { type: 'string' }, retake: { type: 'string', multiple: true },

@@ -379,3 +379,7 @@ The manifest can mix new recordings and saved Traceframe summaries with matching
 ### Cut waits and hold the result
 
 Mark the start and end of a backend wait with `mark('waiting')` and `mark('ready')`. Add `"cuts": [["waiting", "ready"]]` to that scene, and optionally `"endHold": 1.5` to freeze the last kept frame in silence for reading. Endpoints can also be times in seconds in the original take. Edits snap to frame boundaries and apply to the finished picture and its audio together, including the cursor and captions. The output summary moves retained marks, narration and word-timed clicks onto the new clock. A cut can remove a complete line of speech. A cut through part of a line is refused. Adjust edits and reassemble using the same saved take.
+
+### Inspect a complete export
+
+Run `traceframe review walkthrough.json` or call `reviewTake({ summary, signal })` for a JSON cue list and intervals to inspect. It decodes the whole MP4 and flags audio below −40 dB for four seconds, near-black or near-white pictures for 0.3 seconds, and chapters with less than 1.5 seconds after their final cue. Intentional pauses, title cards and white pages can also meet those thresholds. A decode failure appears in the report and gives the CLI a failing exit status. Use the line, click or mark number with the cue review example to see the neighboring frames and hear the transition.
