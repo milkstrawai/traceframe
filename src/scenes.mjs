@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads'
 
 import { chromium } from 'playwright'
 import { encoderOptions } from './config.mjs'
-import { runCommand, verifyVideo, x264Args } from './ffmpeg.mjs'
+import { runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 function check(condition, message) {
@@ -179,19 +179,25 @@ async function assemble(selected, output, signal, onProgress) {
   const scratch = await mkdtemp(join(dirname(output), '.traceframe-assembly-'))
   const marks = [], lines = [], captions = [], chapters = [], files = [], metadata = [';FFMETADATA1']
   let frames = 0
+  let reportPart
   try {
     for (const { scene, take, browser, encoder } of selected) {
       signal?.throwIfAborted()
-      onProgress?.({ phase: 'assembly', scene: scene.id })
       const start = frames
+      const total = Math.round(take.duration * fps)
+      const ranges = keptRanges(take, scene.cuts ?? [])
+      const hold = scene.endHold ?? 0
+      check(Number.isFinite(hold) && hold >= 0, 'endHold must be a nonnegative number of seconds.')
+      const holdFrames = Math.round(hold * fps)
+      const titleFrames = scene.card ? Math.max(1, Math.round(scene.card.duration * fps)) : 0
+      const duration = (titleFrames + holdFrames + ranges.reduce((sum, [from, to]) => sum + to - from, 0)) / fps
+      reportPart = onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id, seconds: (frames - start) / fps + seconds, duration }))
       if (scene.card) {
         const png = join(scratch, 'title.png')
         await titleImage(png, scene, take, signal, browser)
-        await part(['-loop', '1', '-framerate', String(fps), '-i', png], Math.max(1, Math.round(scene.card.duration * fps)), false, encoder)
+        await part(['-loop', '1', '-framerate', String(fps), '-i', png], titleFrames, false, encoder)
       }
       const contentStart = frames / fps
-      const total = Math.round(take.duration * fps)
-      const ranges = keptRanges(take, scene.cuts ?? [])
       for (const [from, to] of ranges) {
         const offset = frames / fps - from / fps
         const seek = from ? ['-ss', String(from / fps)] : []
@@ -215,11 +221,9 @@ async function assemble(selected, output, signal, onProgress) {
           })
         }
       }
-      const hold = scene.endHold ?? 0
-      check(Number.isFinite(hold) && hold >= 0, 'endHold must be a nonnegative number of seconds.')
-      if (Math.round(hold * fps)) {
+      if (holdFrames) {
         const last = ranges.at(-1)[1] - 1
-        await part(['-ss', String(last / fps), '-i', take.output], Math.round(hold * fps), false, encoder,
+        await part(['-ss', String(last / fps), '-i', take.output], holdFrames, false, encoder,
           ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + hold])
       }
       chapters.push({ id: scene.id, title: scene.title, start: start / fps, contentStart, end: frames / fps, take: take.output })
@@ -228,9 +232,12 @@ async function assemble(selected, output, signal, onProgress) {
     await writeFile(join(scratch, 'chapters.txt'), metadata.join('\n') + '\n')
     await writeFile(join(scratch, 'parts.txt'), files.join('\n') + '\n')
     const movie = join(scratch, 'assembled.mp4')
-    await runCommand('ffmpeg', ['-v', 'error', '-f', 'concat', '-safe', '1', '-i', 'parts.txt',
+    await runEncoder(['-v', 'error', '-f', 'concat', '-safe', '1', '-i', 'parts.txt',
       '-f', 'ffmetadata', '-i', 'chapters.txt', '-map', '0:v:0', '-map', '0:a?', '-map_chapters', '1',
-      '-c:v', 'copy', ...(audio ? ['-c:a', 'aac', '-b:a', '192k'] : []), '-movflags', '+faststart', movie], { cwd: scratch, signal })
+      '-c:v', 'copy', ...(audio ? ['-c:a', 'aac', '-b:a', '192k'] : []), '-movflags', '+faststart', movie], {
+      cwd: scratch, signal, duration: frames / fps,
+      onProgress: onProgress && (seconds => onProgress({ phase: 'export', seconds, duration: frames / fps })),
+    })
     const duration = await verifyVideo(movie, { width, height, fps }, audio, signal)
     check(Math.round(duration * fps) === frames, 'Assembled video length differs from the scene timeline.')
     signal?.throwIfAborted()
@@ -250,7 +257,7 @@ async function assemble(selected, output, signal, onProgress) {
     if (encoder) args.push(...videoFilters, '-pix_fmt', 'yuv420p', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709')
     if (audio) args.push('-map', hasAudio ? '0:a:0' : '1:a:0', '-af', 'aresample=48000,apad,atrim=end_sample=' + (count * 48000 / fps), '-ac', '2', '-c:a', 'pcm_s16le')
     args.push('-video_track_timescale', String(fps * 1000), join(scratch, name))
-    await runCommand('ffmpeg', args, { signal })
+    await runEncoder(args, { signal, duration: count / fps, onProgress: reportPart })
     files.push('file ' + name, 'duration ' + (count / fps).toFixed(9))
     frames += count
   }

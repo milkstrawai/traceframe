@@ -25,7 +25,8 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   const first = await run()
   assert.ok(events.some(e => e.scene === 'one' && e.phase === 'capture'))
   assert.ok(events.some(e => e.scene === 'two' && e.phase === 'export' && e.seconds > 0))
-  assert.ok(events.some(e => e.scene === 'three' && e.phase === 'assembly'))
+  assert.ok(events.some(e => e.scene === 'three' && e.phase === 'assembly' && e.seconds > 0))
+  assert.ok(events.some(e => !e.scene && e.phase === 'export' && e.seconds > 0))
   const bytes = await Promise.all(first.chapters.map(c => readFile(c.take)))
   scenes[1].card = { duration: 1, background: 'white' }
   await writeFile(manifest, JSON.stringify(project))

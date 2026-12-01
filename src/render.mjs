@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
 import { easeOutCubicExpression } from './easing.mjs'
-import { verifyVideo, runCommand, x264Args } from './ffmpeg.mjs'
+import { verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -59,20 +59,9 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
     '-movflags', '+faststart', outputTemp,
   )
   try {
-    const progress = config.onProgress
-    progress?.({ phase: 'export', seconds: 0, duration: outputDuration })
-    if (progress) args.unshift('-stats_period', '2', '-progress', 'pipe:1')
-    await runCommand('ffmpeg', args, {
-      signal,
-      ...(progress && {
-        maxBuffer: Math.max(1024 * 1024, outputDuration * 1024),
-        onLine(line) {
-          if (line.startsWith('out_time_us=')) {
-            const seconds = Number(line.slice('out_time_us='.length)) / 1e6
-            if (Number.isFinite(seconds)) progress({ phase: 'export', seconds: Math.max(0, Math.min(seconds, outputDuration)), duration: outputDuration })
-          }
-        },
-      }),
+    await runEncoder(args, {
+      signal, duration: outputDuration,
+      onProgress: config.onProgress && (seconds => config.onProgress({ phase: 'export', seconds, duration: outputDuration })),
     })
     const duration = await verifyVideo(outputTemp, config.video, Boolean(audio || narration), signal)
     if (!(Math.abs(duration - outputDuration) <= 1.5 / fps)) {

@@ -73,6 +73,21 @@ export async function verifyVideo(path, { width, height, fps }, needsAudio, sign
   return Number(video.duration)
 }
 
+// FFmpeg writes encoded presentation time to stdout while diagnostics stay on stderr.
+export function runEncoder(args, { signal, cwd, duration, onProgress }) {
+  if (!onProgress) return runCommand('ffmpeg', args, { signal, cwd })
+  onProgress(0)
+  return runCommand('ffmpeg', ['-stats_period', '2', '-progress', 'pipe:1', ...args], {
+    signal, cwd, maxBuffer: Math.max(1024 * 1024, duration * 1024),
+    onLine(line) {
+      if (line.startsWith('out_time_us=')) {
+        const seconds = Number(line.slice('out_time_us='.length)) / 1e6
+        if (Number.isFinite(seconds)) onProgress(Math.max(0, Math.min(seconds, duration)))
+      }
+    },
+  })
+}
+
 export async function runCommand(command, args, { onLine, ...options } = {}) {
   const callbackError = onLine && new AbortController()
   if (callbackError) options.signal = options.signal ? AbortSignal.any([options.signal, callbackError.signal]) : callbackError.signal
