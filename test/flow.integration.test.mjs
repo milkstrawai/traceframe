@@ -1155,3 +1155,42 @@ test('paces a scroll through nested panels and keeps native margin alignment', a
     }
   })
 })
+
+test('a timed scroll glides between snap points with a shorter locator timeout', async () => {
+  await withPage('<main style="overflow:auto;height:180px;scroll-snap-type:y mandatory!important"><style>section{height:180px;scroll-snap-align:start}</style><section>A</section><section>B</section><section>C</section></main>', async ({ page, api }) => {
+    page.setDefaultTimeout(400)
+    await page.locator('main').evaluate(el => {
+      window.offsets = []
+      el.onscroll = () => offsets.push(el.scrollTop)
+    })
+    await api.scroll(page.locator('section').last(), { duration: 0.8, block: 'start' })
+    const result = await page.locator('main').evaluate(el => [el.scrollTop, el.style.scrollSnapType,
+      el.style.getPropertyPriority('scroll-snap-type'), offsets.some(offset => offset % 180 !== 0)])
+    assert.deepEqual(result, [360, 'y mandatory', 'important', true])
+  })
+})
+
+test('replacing the target iframe restores snap styles on its surviving parent panel', async () => {
+  await withPage('<style>section{height:180px;scroll-snap-align:start}</style><main style="overflow:auto;height:180px;scroll-snap-type:y mandatory!important"><section></section><section></section><section><iframe srcdoc="<button>Result</button>"></iframe></section></main>', async ({ page, api }) => {
+    await page.locator('main').evaluate(panel => {
+      panel.onscroll = () => {
+        if (panel.scrollTop <= 0 || panel.style.scrollSnapType !== 'none') return
+        panel.onscroll = null
+        const frame = panel.querySelector('iframe')
+        frame.replaceWith(frame.cloneNode(true))
+        panel.dataset.replaced = 'true'
+      }
+    })
+    await api.scroll(page.frameLocator('iframe').getByRole('button'), { duration: 0.8, block: 'start' })
+    assert.deepEqual(await page.locator('main').evaluate(el => [el.dataset.replaced, el.style.scrollSnapType,
+      el.style.getPropertyPriority('scroll-snap-type')]), ['true', 'y mandatory', 'important'])
+  })
+})
+
+test('overlapping timed scrolls restore a shared snap panel exactly once', async () => {
+  await withPage('<style>section{height:180px;scroll-snap-align:start}</style><main style="overflow:auto;height:180px;scroll-snap-type:y mandatory!important"><section></section><section></section><section><button>A</button><button>B</button></section></main>', async ({ page, api }) => {
+    await Promise.all(['A', 'B'].map(name => api.scroll(page.getByRole('button', { name }), { duration: 0.6 })))
+    assert.deepEqual(await page.locator('main').evaluate(el => [el.style.scrollSnapType,
+      el.style.getPropertyPriority('scroll-snap-type')]), ['y mandatory', 'important'])
+  })
+})

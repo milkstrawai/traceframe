@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
@@ -443,14 +444,14 @@ async function checkAlignment(locator, scrolled, { element, frameElements }, blo
 }
 
 // Playwright owns the polling deadline and cancellation even if Chromium stops painting a hidden iframe.
-async function waitInFrame(frame, condition, arg, signal) {
-  const result = await frame.waitForFunction(condition, arg, { signal })
+async function waitInFrame(frame, condition, arg, signal, timeout) {
+  const result = await frame.waitForFunction(condition, arg, { signal, timeout })
   await result.dispose()
 }
 
 // Ask Chromium for the destination so nested panels, writing modes, scroll padding and
 // scroll margins use the same alignment as the native helper. Restore before the next paint.
-function prepareScroll(node, { block, duration }) {
+function prepareScroll(node, { block, duration, id }) {
   const elements = new Set()
   for (let target = node; target; target = target.ownerDocument.defaultView.frameElement) {
     for (const axis of ['block', 'inline']) {
@@ -465,12 +466,33 @@ function prepareScroll(node, { block, duration }) {
     if (target.ownerDocument.scrollingElement) elements.add(target.ownerDocument.scrollingElement)
   }
   const ports = Array.from(elements, el => ({ el, x: el.scrollLeft, y: el.scrollTop }))
-  node.scrollIntoView({ behavior: 'instant', block })
-  const moving = ports.filter(port => {
-    port.dx = port.el.scrollLeft - port.x
-    port.dy = port.el.scrollTop - port.y
-    return port.dx || port.dy
-  })
+  // One record per panel, in the document which owns it. Overlapping glides
+  // share the original inline declaration until the last one finishes.
+  const key = Symbol.for('traceframe.scrollSnap')
+  for (const { el } of ports) {
+    const saved = el.ownerDocument[key]?.get(el)
+    if (saved) el.style.setProperty('scroll-snap-type', saved.value, saved.priority)
+  }
+  let moving
+  try {
+    node.scrollIntoView({ behavior: 'instant', block })
+    moving = ports.filter(port => {
+      port.dx = port.el.scrollLeft - port.x
+      port.dy = port.el.scrollTop - port.y
+      return port.dx || port.dy
+    })
+    for (const { el } of moving) {
+      if (getComputedStyle(el).scrollSnapType === 'none') continue
+      const states = el.ownerDocument[key] ??= new Map()
+      if (!states.has(el)) states.set(el, { value: el.style.getPropertyValue('scroll-snap-type'),
+        priority: el.style.getPropertyPriority('scroll-snap-type'), owners: new Set() })
+      states.get(el).owners.add(id)
+    }
+  } finally {
+    for (const { el } of ports) {
+      if (el.ownerDocument[key]?.has(el)) el.style.setProperty('scroll-snap-type', 'none', 'important')
+    }
+  }
   function seek(fraction) {
     for (const { el, x, y, dx, dy } of moving) {
       el.scrollTo({ left: x + dx * fraction, top: y + dy * fraction, behavior: 'instant' })
@@ -491,6 +513,19 @@ function prepareScroll(node, { block, duration }) {
   }
 }
 
+function restoreScrollSnap(id) {
+  const key = Symbol.for('traceframe.scrollSnap')
+  const states = document[key]
+  if (!states) return
+  for (const [el, saved] of states) {
+    if (saved.owners.delete(id) && !saved.owners.size) {
+      el.style.setProperty('scroll-snap-type', saved.value, saved.priority)
+      states.delete(el)
+    }
+  }
+  if (!states.size) delete document[key]
+}
+
 // Awaiting the scroll waits for a scrolling panel. Chromium resolves a page scroll before it stops, and a sticky target
 // or iframe can stay put while its page scrolls, so also wait for every enclosing page to stop.
 async function scrollIntoView(element, locator, signal, handles, block, duration) {
@@ -501,13 +536,26 @@ async function scrollIntoView(element, locator, signal, handles, block, duration
     if (!frame) throw new TraceframeError(`Could not find the frame for ${locator}.`, { code: 'FLOW_TARGET_MISSING' })
     // An object handle stays in this document if the iframe navigates while the native scroll is pending.
     signal?.throwIfAborted()
-    const pending = duration > 0
-      ? await element.evaluateHandle(prepareScroll, { block, duration })
-      : await element.evaluateHandle((node, { block, behavior }) => ({
+    let pending
+    if (duration > 0) {
+      const id = randomUUID()
+      const owners = []
+      for (let owner = frame; owner; owner = owner.parentFrame()) owners.push(owner)
+      try {
+        pending = await element.evaluateHandle(prepareScroll, { block, duration, id })
+        handles.push(pending)
+        await waitInFrame(frame, state => state.step(), pending, signal, Math.ceil(duration * 1000) + 5000)
+      } finally {
+        // A replacement iframe can disappear while its parent's panel survives.
+        await Promise.all(owners.map(owner => owner.evaluate(restoreScrollSnap, id).catch(() => {})))
+      }
+    } else {
+      pending = await element.evaluateHandle((node, { block, behavior }) => ({
         scrolling: node.scrollIntoView({ behavior, block }), samples: 0,
       }), { block, behavior: duration === 0 ? 'instant' : 'smooth' })
-    handles.push(pending)
-    await waitInFrame(frame, state => state.step ? state.step() : state.scrolling ?? true, pending, signal)
+      handles.push(pending)
+      await waitInFrame(frame, state => state.scrolling ?? true, pending, signal)
+    }
     while (frame) {
       await waitInFrame(frame, state => {
         const position = `${scrollX},${scrollY}`
