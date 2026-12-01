@@ -56,7 +56,7 @@ export function secondsSince(clock) {
 }
 
 // With `narration` (narration.mjs), the helpers include say().
-export function createFlowApi({ page, trace, clock, viewport, signal, narration }) {
+export function createFlowApi({ page, trace, clock, viewport, signal, narration, switchTo }) {
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
@@ -81,7 +81,13 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
     pointer = to
   }
 
+  function checkPage(locator) {
+    if (switchTo && locator?.page && locator.page() !== page) {
+      throw new TraceframeError('This locator belongs to another page. Await switchPage() before using it.', { code: 'INVALID_FLOW' })
+    }
+  }
   const moveTo = async (locator, duration, name, handles) => {
+    checkPage(locator)
     const seconds = durationSeconds(duration ?? MOVE_SECONDS, `${name} duration`)
     const target = await findTarget(locator, signal, handles)
     const at = secondsSince(clock)
@@ -149,6 +155,11 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
   })
 
   return {
+    async switchPage(next) {
+      page = await switchTo(next, pointer, signal)
+      trace.targets.push({ at: secondsSince(clock) })
+      return page
+    },
     hover: withHandles(async (handles, locator, options = {}) => {
       await moveTo(locator, options.duration, 'hover', handles)
     }),
@@ -163,6 +174,7 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
       await movePointer(point, durationSeconds(options.duration ?? MOVE_SECONDS, 'move duration'))
     },
     scroll: withHandles(async (handles, locator, { block = 'center' } = {}) => {
+      checkPage(locator)
       if (!['start', 'center', 'end'].includes(block)) throw new TraceframeError('scroll() block must be start, center or end.', { code: 'INVALID_FLOW' })
       trace.targets.push({ at: secondsSince(clock) })
       const { shown } = await alignScrollTarget(locator, signal, handles, block)
@@ -173,6 +185,7 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
         throw new TraceframeError('caption() needs text and an optional top or bottom position.', { code: 'INVALID_FLOW' })
       }
       const seconds = durationSeconds(duration, 'caption duration')
+      checkPage(avoid)
       const box = await captionSubject(avoid, signal)
       signal?.throwIfAborted()
       const start = Math.max(0, secondsSince(clock))

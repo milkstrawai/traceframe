@@ -19,6 +19,14 @@ const FAILURE_SCREENSHOT_TIMEOUT = 5_000
 // a busy machine captured fewer pictures without saving any work.
 const SCREENCAST_FPS = 60
 
+const activePages = new WeakSet()
+
+export function reservePage(page) {
+  if (activePages.has(page)) throw new TraceframeError('This page is already being recorded by Traceframe.', { code: 'PAGE_RECORDING_ACTIVE' })
+  activePages.add(page)
+  return () => activePages.delete(page)
+}
+
 export async function captureFlow({ config, flow, directory, page, narration, signal: callerSignal }) {
   const captureErrors = new AbortController()
   const signal = callerSignal ? AbortSignal.any([callerSignal, captureErrors.signal]) : captureErrors.signal
@@ -33,17 +41,25 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     : await launchBrowser(config, { handleSignals: !callerSignal, signal })
   let clock
   let heartbeat
-  let recording = false
+  const reservations = new Map()
+  let subscription
+  let transition
   let failed = false
   let capture
+  async function stopSubscription({ allowClosed = false } = {}) {
+    const previous = subscription
+    subscription = undefined
+    if (previous && !(allowClosed && previous.isClosed())) await previous.screencast.stop()
+  }
   async function stopCapture() {
     const stoppedAt = Date.now()
-    try { await page.screencast.stop() } finally { await capture?.stop(stoppedAt) }
+    try { await stopSubscription() } finally { await capture?.stop(stoppedAt) }
   }
   // After a failure, flush the frames captured so far before the browser closes, including on slower disks.
   async function savePartialCapture() {
     try {
-      if (recording) await stopCapture().catch(() => {})
+      await transition?.catch(() => {})
+      if (subscription) await stopCapture().catch(() => {})
       await capture?.stop()
       return clock !== undefined && config.runDirectory ? await retainedFile(rawPath) : undefined
     } catch {
@@ -63,36 +79,67 @@ export async function captureFlow({ config, flow, directory, page, narration, si
       await assertPageGeometry(page, config, signal)
     }
 
-    const firstFrame = Promise.withResolvers()
     signal.throwIfAborted()
     capture = createJpegCapture(rawPath, { ...config.video, onError: cause => captureErrors.abort(new TraceframeError(`Could not save capture: ${cause.message}`, { code: 'CAPTURE_FAILED', cause })) })
-    let firstSize
-    await page.screencast.start({ size: { width: config.video.width, height: config.video.height }, fps: SCREENCAST_FPS, quality: config.captureQuality, onFrame: (frame) => {
-      stats?.observe(frame.timestamp, performance.now())
-      firstFrame.resolve(frame)
-      // The first frame is checked against the request below. A later size change would
-      // otherwise surface only after export, as a truncated video.
-      const size = frameSize(frame)
-      firstSize ??= size
-      if (!sameSize(size, firstSize)) {
-        captureErrors.abort(new TraceframeError(`Screencast frames changed size during recording, from ${describeSize(firstSize)} to ${describeSize(size)}. Keep the page geometry fixed while recording.`, { code: 'CAPTURE_SIZE_CHANGED' }))
-        return
-      }
-      return capture.append(frame)
-    } })
-    recording = true
-    const frame = await withDeadline(
-      () => firstFrame.promise,
-      FIRST_FRAME_TIMEOUT,
-      new TraceframeError(`No screencast frame arrived within ${FIRST_FRAME_TIMEOUT / 1000} seconds.`, { code: 'FIRST_FRAME_TIMEOUT' }),
-      signal,
-    )
-    clock = frame.timestamp
-    assertFrameSize(frame, config)
+    const initialPage = page
+    if (browser) reservations.set(page, reservePage(page))
+
+    async function subscribe(target, actionSignal) {
+      const firstFrame = Promise.withResolvers()
+      let firstSize
+      await target.screencast.start({ size: { width: config.video.width, height: config.video.height }, fps: SCREENCAST_FPS, quality: config.captureQuality, onFrame: frame => {
+        const size = frameSize(frame)
+        firstFrame.resolve(frame)
+        firstSize ??= size
+        if (!sameSize(size, firstSize)) {
+          captureErrors.abort(new TraceframeError(`Screencast frames changed size during recording, from ${describeSize(firstSize)} to ${describeSize(size)}. Keep the page geometry fixed while recording.`, { code: 'CAPTURE_SIZE_CHANGED' }))
+          return
+        }
+        stats?.observe(frame.timestamp, performance.now())
+        return capture.append(frame)
+      } })
+      subscription = target
+      actionSignal.throwIfAborted()
+      const frame = await withDeadline(
+        () => firstFrame.promise,
+        FIRST_FRAME_TIMEOUT,
+        new TraceframeError(`No screencast frame arrived within ${FIRST_FRAME_TIMEOUT / 1000} seconds.`, { code: 'FIRST_FRAME_TIMEOUT' }),
+        actionSignal,
+      )
+      clock ??= frame.timestamp
+      assertFrameSize(frame, config)
+    }
+    await subscribe(page, signal)
     if (!browser) {
       signal.throwIfAborted()
-      // Rejected caller-page attempts must leave the caller's pointer alone.
       await page.mouse.move(trace.initialPointer.x, trace.initialPointer.y)
+    }
+    async function switchTo(next, pointer, flowSignal) {
+      flowSignal.throwIfAborted()
+      if (trace.end !== undefined || transition) throw new TraceframeError('Await each switchPage() inside the flow.', { code: 'INVALID_FLOW' })
+      if (!next || next.context?.() !== initialPage.context() || next.isClosed()) {
+        throw new TraceframeError('switchPage() needs an open page in the same browser context.', { code: 'INVALID_FLOW' })
+      }
+      if (next === page) return page
+      if (next !== initialPage && !reservations.has(next)) reservations.set(next, reservePage(next))
+      transition = (async () => {
+        await assertPageGeometry(next, config, flowSignal)
+        flowSignal.throwIfAborted()
+        try {
+          await stopSubscription({ allowClosed: true })
+          flowSignal.throwIfAborted()
+          await subscribe(next, flowSignal)
+          flowSignal.throwIfAborted()
+          await next.mouse.move(pointer.x, pointer.y)
+          page = next
+          return page
+        } catch (error) {
+          // Once disconnected, the take cannot continue on the previous page.
+          captureErrors.abort(error)
+          throw error
+        }
+      })()
+      try { return await transition } finally { transition = undefined }
     }
     if (config.onProgress) {
       config.onProgress({ phase: 'capture', seconds: 0 })
@@ -104,10 +151,11 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     await withDeadline(
       async (flowSignal) => {
         try {
-          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, signal: flowSignal, narration })
+          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, signal: flowSignal, narration, switchTo })
           const result = flow.run({ page, signal: flowSignal, ...api })
           // A synchronous flow must close its marks before queued microtasks run.
           if (typeof result?.then === 'function') await result
+          if (transition) await transition
         } catch (error) {
           if (flowSignal.aborted || error instanceof TraceframeError) throw error
           throw new TraceframeError(error instanceof Error ? error.message : String(error), { code: 'FLOW_FAILED', cause: error })
@@ -121,7 +169,6 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     )
     await delay(config.postRoll * 1000, undefined, { signal })
     // Stop the page subscription only once, including when shutdown fails.
-    recording = false
     await stopCapture()
     return { rawPath, trace, startedAt: clock, graphics, ...(stats ? { captureStats: { ...stats.summary(), ...capture.stats } } : {}) }
   } catch (error) {
@@ -137,6 +184,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     if (callerSignal?.aborted) throw callerSignal.reason
     throw await addDiagnostics(failure, { flow: config.flow, recordingTime, capturePath, screenshotPath })
   } finally {
+    for (const release of reservations.values()) release()
     clearInterval(heartbeat)
     await capture?.stop().catch(() => {})
     // A shutdown error must not hide the flow failure.

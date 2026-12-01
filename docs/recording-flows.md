@@ -387,3 +387,17 @@ Run `traceframe review walkthrough.json` or call `reviewTake({ summary, signal }
 For a silent walkthrough use `await caption('The balance is now zero.', { duration: 2, avoid: balance })`. It holds the picture for two seconds and burns the caption into the export without a speech engine or audio track. Use `Promise.all` to perform an action while the caption is showing. Both `say()` and `caption()` can protect the bounds of a visible result with `avoid`; an explicit top or bottom position wins. Silent captions appear in the summary's `captions` array and in cue review.
 
 If a control moves away while the pointer is arriving or dwelling, `click()` can aim once more before pressing. A second movement fails the action. Once the mouse is down, Traceframe never retries that submission.
+
+### Recording a popup
+
+Await `switchPage(page)` to follow a popup or another tab in the same browser context. Keep the original page handle to switch back, including after a popup closes. Each page needs the same capture geometry. Finish pointer actions before switching. The recorded pointer and clock carry over, and the last picture stays on screen until the new page delivers its first frame.
+
+```js
+export default async function ({ page, click, switchPage }) {
+  const opened = page.waitForEvent('popup')
+  await click(page.getByRole('button', { name: 'Open preview' }))
+  const preview = await switchPage(await opened)
+  await click(preview.getByRole('button', { name: 'Save' }))
+  await switchPage(page)
+}
+```
