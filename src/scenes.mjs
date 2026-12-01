@@ -10,9 +10,7 @@ import { encoderOptions } from './config.mjs'
 import { runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
-function check(condition, message) {
-  if (!condition) throw new TraceframeError(message, { code: 'INVALID_SCENE' })
-}
+import { checkScene as check, checkEdits, planScene } from './scene-edits.mjs'
 
 async function json(path) {
   return JSON.parse(await readFile(path, 'utf8'))
@@ -42,6 +40,7 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     ids.add(scene.id)
     check(typeof scene.title === 'string' && scene.title.trim() && !/[\r\n\0]/.test(scene.title), 'Each scene needs a single-line title.')
     check(Boolean(scene.take) !== Boolean(scene.record), 'Each scene needs either a recording configuration or a saved take summary.')
+    checkEdits(scene)
     if (scene.card) {
       check(['black', 'white'].includes(scene.card.background ?? 'black') && Number.isFinite(scene.card.duration) && scene.card.duration > 0, 'A title card needs a positive duration in seconds and a black or white background.')
     }
@@ -60,10 +59,15 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     const take = scene.take ? await savedTake(resolve(root, scene.take)) : await selectTake(scene)
     check(resolve(take.output) !== output && (!destination || await realpath(take.output) !== destination), 'The assembled output must have a different path from each source take.')
     check([30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
+    if (selected.length) {
+      const first = selected[0].take
+      check(take.width === first.width && take.height === first.height && take.fps === first.fps, 'Scene dimensions and frame rates must match.')
+    }
     const duration = await verifyVideo(take.output, take, Boolean(take.audio), signal)
     check(Math.round(duration * take.fps) === Math.round(take.duration * take.fps), 'The video duration differs from its saved summary.')
     const settings = { ...project.defaults, ...scene.record }
-    selected.push({ scene, take, encoder: encoderOptions(settings), browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
+    const edit = planScene(scene, take, selected.at(-1)?.edit.endFrame ?? 0)
+    selected.push({ scene, take, edit, encoder: encoderOptions(settings), browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
   }
   onProgress?.({ phase: 'assembly' })
   return assemble(selected, output, encoderOptions(project.defaults ?? {}), signal, onProgress)
@@ -174,23 +178,21 @@ async function titleImage(path, scene, { width, height }, signal, executablePath
 async function assemble(selected, output, masterEncoder, signal, onProgress) {
   const { width, height, fps } = selected[0].take
   const audio = selected.some(({ take }) => take.audio)
-  check(selected.every(({ take }) => take.width === width && take.height === height && take.fps === fps), 'Scene dimensions and frame rates must match.')
   await mkdir(dirname(output), { recursive: true })
   const scratch = await mkdtemp(join(dirname(output), '.traceframe-assembly-'))
-  const marks = [], lines = [], captions = [], chapters = [], parts = [], metadata = [';FFMETADATA1']
+  const chapters = selected.map(({ edit }) => edit.chapter)
+  const marks = selected.flatMap(({ edit }) => edit.marks)
+  const captions = selected.flatMap(({ edit }) => edit.captions)
+  const lines = selected.flatMap(({ edit }) => edit.lines)
+  const parts = [], metadata = [';FFMETADATA1']
   let frames = 0
   let reportPart
   try {
-    for (const { scene, take, browser, encoder } of selected) {
+    for (const { scene, take, browser, encoder, edit } of selected) {
       signal?.throwIfAborted()
+      const { ranges, total, holdFrames, titleFrames, chapter } = edit
       const start = frames
-      const total = Math.round(take.duration * fps)
-      const ranges = keptRanges(take, scene.cuts ?? [])
-      const hold = scene.endHold ?? 0
-      check(Number.isFinite(hold) && hold >= 0, 'endHold must be a nonnegative number of seconds.')
-      const holdFrames = Math.round(hold * fps)
-      const titleFrames = scene.card ? Math.max(1, Math.round(scene.card.duration * fps)) : 0
-      const duration = (titleFrames + holdFrames + ranges.reduce((sum, [from, to]) => sum + to - from, 0)) / fps
+      const duration = chapter.end - chapter.start
       reportPart = onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id, seconds: (frames - start) / fps + seconds, duration }))
       if (scene.card) {
         const png = join(scratch, 'title.png')
@@ -198,9 +200,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
         await part(['-loop', '1', '-framerate', String(fps), '-i', png], titleFrames, false, encoder,
           ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709'])
       }
-      const contentStart = frames / fps
-      for (const [from, to] of ranges) {
-        const offset = frames / fps - from / fps
+      for (const { from, to } of ranges) {
         const seek = from ? ['-ss', String(from / fps)] : []
         const whole = from === 0 && to === total
         if (whole && !audio && !/[\r\n]/.test(take.output)) {
@@ -211,31 +211,12 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
         } else {
           await part([...seek, '-i', take.output], to - from, take.audio, whole ? undefined : encoder)
         }
-        for (const mark of take.marks ?? []) {
-          if (mark.at >= from / fps && (mark.at < to / fps || (to === total && mark.at === to / fps))) {
-            marks.push({ ...mark, scene: scene.id, at: offset + mark.at })
-          }
-        }
-        for (const caption of take.captions ?? []) {
-          const start = Math.max(from / fps, caption.start), end = Math.min(to / fps, caption.end)
-          if (start < end) captions.push({ ...caption, scene: scene.id, start: offset + start, end: offset + end })
-        }
-        for (const line of take.lines ?? []) {
-          if (line.end <= from / fps || line.start >= to / fps) continue
-          check((from === 0 || line.start >= from / fps) && (to === total || line.end <= to / fps), 'A cut splits a narration line. Move the cut outside the spoken interval.')
-          lines.push({
-            ...line, scene: scene.id, start: offset + line.start, end: offset + line.end,
-            overrun: Math.max(0, Math.min(line.end + (line.overrun ?? 0), to / fps) - line.end),
-            ...(line.click && { click: { ...line.click, at: offset + line.click.at } }),
-          })
-        }
       }
       if (holdFrames) {
-        const last = ranges.at(-1)[1] - 1
+        const last = ranges.at(-1).to - 1
         await part(['-ss', String(last / fps), '-i', take.output], holdFrames, false, encoder,
-          ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + hold])
+          ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + holdFrames / fps])
       }
-      chapters.push({ id: scene.id, title: scene.title, start: start / fps, contentStart, end: frames / fps, take: take.output })
       metadata.push('[CHAPTER]', 'TIMEBASE=1/' + fps, 'START=' + start, 'END=' + frames, 'title=' + scene.title.replace(/[\\;#=]/g, '\\$&'))
     }
     await writeFile(join(scratch, 'chapters.txt'), metadata.join('\n') + '\n')
@@ -320,34 +301,4 @@ async function joinParts(parts, { fps, audio, scratch, masterEncoder, signal }) 
     '-map', '[video]', ...(audio ? ['-map', '[sound]'] : []), '-map_chapters', String(parts.length),
     '-r', String(fps), ...x264Args(masterEncoder), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
     '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
-}
-
-// Edits use integer frame boundaries on the original take. Marks make a cut portable
-// to a retake whose backend wait lasted a different number of seconds.
-function keptRanges(take, cuts) {
-  check(Array.isArray(cuts), 'Scene cuts must be an array of [from, to] pairs.')
-  const total = Math.round(take.duration * take.fps)
-  function frame(value) {
-    if (typeof value === 'string') {
-      const matches = (take.marks ?? []).filter(mark => mark.name === value)
-      check(matches.length === 1, 'A cut must name exactly one mark: ' + value)
-      value = matches[0].at
-    }
-    check(Number.isFinite(value) && value >= 0 && value <= take.duration, 'Cut endpoints must be seconds within the take or names of marks.')
-    return Math.round(value * take.fps)
-  }
-  const ranges = []
-  let cursor = 0
-  const removed = cuts.map(cut => {
-    check(Array.isArray(cut) && cut.length === 2, 'A cut needs two endpoints.')
-    return cut.map(frame)
-  }).sort((a, b) => a[0] - b[0])
-  for (const [from, to] of removed) {
-    check(from >= cursor && from < to, 'Cuts must be nonoverlapping and at least one frame long.')
-    if (from > cursor) ranges.push([cursor, from])
-    cursor = to
-  }
-  if (cursor < total) ranges.push([cursor, total])
-  check(ranges.length, 'A scene must keep at least one frame.')
-  return ranges
 }

@@ -1,0 +1,24 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { planScene } from '../src/scene-edits.mjs'
+
+test('an off-frame wait preserves adjacent speech and puts ready at the splice', () => {
+  const take = { fps: 30, duration: 3, marks: [{ name: 'wait', at: 0.99 }, { name: 'ready', at: 1.99 }],
+    lines: [{ start: 0.1, end: 0.989, overrun: 1.8 }, { start: 1.991, end: 2.2 }],
+    captions: [{ start: 2.5, end: 3, text: 'result' }] }
+  const edit = planScene({ id: 'a', cuts: [['wait', 'ready']], endHold: 1 }, take, 30)
+  assert.deepEqual(edit.marks, [{ name: 'ready', at: 2, scene: 'a' }])
+  assert.equal(edit.lines.length, 2)
+  assert.ok(Math.abs(edit.lines[0].overrun - (1.8 - 29 / 30)) < 1e-9)
+  assert.equal(edit.captions[0].end, edit.chapter.end)
+  assert.throws(() => planScene({ cuts: [[0.15, 1.5]] }, take, 0), /splits a narration line/)
+})
+
+test('speech that ends or starts on a rounded frame tick survives a neighboring cut', () => {
+  const line = { start: 0.4, end: 0.4 + 4800 / 24000 }
+  const take = { fps: 30, duration: 3, lines: [line] }
+  assert.equal(planScene({ cuts: [[0.61, 1.6]] }, take, 0).lines[0].end, 0.6)
+  assert.equal(planScene({ cuts: [[0.6, 1.6]] }, take, 0).lines[0].end, 0.6)
+  take.lines = [{ start: 0.7 + 0.2, end: 1.5 }]
+  assert.equal(planScene({ cuts: [[0.1, 0.89]] }, take, 0).lines[0].start, 0.1)
+})
