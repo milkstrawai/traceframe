@@ -82,11 +82,13 @@ try {
   const [intro, send, reply] = narratedSummary.lines
   const visible = narratedSummary.marks.find(mark => mark.name === 'reply visible')
   assert.ok(intro.end <= send.start && send.end <= reply.start)
-  assert.ok(send.start <= visible.at && visible.at < send.end, 'the demo reply should be marked during the Send line')
   assert.ok(narratedSummary.duration - reply.end >= 1.5)
   assert.equal(narratedSummary.audio, true)
   assert.equal(send.click.word, 'Send')
   assert.ok(send.start <= send.click.at && send.click.at <= send.end)
+  assert.ok(send.click.at <= visible.at && visible.at <= reply.start, 'mark the reply after Send and before describing it')
+  // The Send action can outlast its speech. Its overrun is rounded to milliseconds.
+  assert.ok(visible.at <= send.end + send.overrun + 0.001, 'mark the reply while the Send action is observing it')
   const summaryPath = join(directory, 'walkthrough.json')
   await writeFile(summaryPath, JSON.stringify(narratedSummary))
   const review = (...args) => run(process.execPath, [join(examples, 'review-cue.mjs'), summaryPath, ...args], { cwd: elsewhere })

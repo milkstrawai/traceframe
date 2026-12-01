@@ -11,7 +11,7 @@ export default async function ({ page, say, mark, wait, signal }) {
   await say('Choose Send to ask the question.', {
     click: send, on: 'Send',
     async during() {
-      // Observe the reply on each animation frame while the line is still playing.
+      // Start watching with the Send line so a late reply is marked as soon as it appears.
       const visible = await page.waitForFunction(expected => {
         const row = document.querySelector('#replies li')
         return row?.textContent === expected && row.checkVisibility({ visibilityProperty: true })
