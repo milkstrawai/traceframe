@@ -1129,3 +1129,29 @@ test('re-aims once at a moving control before pressing and never double-submits'
     })
   }
 })
+
+test('paces a scroll through nested panels and keeps native margin alignment', async () => {
+  await withPage(`<main style="margin-top:900px;height:180px;overflow:auto"><section
+    style="height:1500px"><h2 style="margin-top:700px;scroll-margin-top:24px">Result</h2>
+    </section></main><footer style="height:1200px"></footer>`, async ({ page, api }) => {
+    const target = page.getByRole('heading')
+    await assert.rejects(api.scroll(target, { duration: -1 }), { code: 'INVALID_FLOW' })
+    for (const duration of [0, 0.2, 0.65]) {
+      await page.evaluate(() => {
+        scrollTo(0, 0)
+        document.querySelector('main').scrollTop = 0
+        window.positions = []
+        document.onscroll = () => positions.push(scrollY)
+      })
+      const before = performance.now()
+      await api.scroll(target, { duration, block: 'start' })
+      assert.ok(performance.now() - before >= duration * 1000)
+      const { positions, final, inner } = await page.evaluate(() => ({
+        positions, final: scrollY, inner: document.querySelector('main').scrollTop,
+      }))
+      assert.ok(final > 0 && inner > 0)
+      assert.ok(Math.abs((await target.boundingBox()).y - 24) < 2)
+      if (duration) assert.ok(positions.some(y => y > 0 && y < final), 'an intermediate position was painted')
+    }
+  })
+})

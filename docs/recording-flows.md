@@ -401,3 +401,5 @@ export default async function ({ page, click, switchPage }) {
   await switchPage(page)
 }
 ```
+
+Pass `duration` in seconds to pace a scroll, for example `await scroll(heading, { block: 'start', duration: 1.2 })`. Zero jumps to the alignment immediately. Omit the option to use Chromium's smooth scroll. The timed movement includes nested scroll panels and same-origin frame ancestors. Chromium controls any movement outside a cross-origin frame. The helper waits for layout to settle after the movement.
