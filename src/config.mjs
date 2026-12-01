@@ -70,6 +70,12 @@ function recordingConfig(options, viewport, defaults) {
     fps: options.fps ?? defaults.fps,
   }
   check(video.fps === 30 || video.fps === 60, 'FPS must be 30 or 60.')
+  const crf = options.crf ?? 18
+  check(Number.isInteger(crf) && crf >= 0 && crf <= 51, 'Export CRF must be an integer from 0 to 51.')
+  const encoderPreset = options.encoderPreset ?? 'fast'
+  check(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow', 'placebo'].includes(encoderPreset), 'Unknown x264 encoder preset.')
+  const encoderThreads = options.encoderThreads ?? 0
+  check(Number.isInteger(encoderThreads) && encoderThreads >= 0 && encoderThreads <= 256, 'Encoder threads must be an integer from 0 to 256.')
   const captureQuality = options.captureQuality ?? DEFAULTS.captureQuality
   check(Number.isInteger(captureQuality) && captureQuality >= 1 && captureQuality <= 100, 'Capture quality must be an integer from 1 to 100.')
   check(options.captureDiagnostics === undefined || typeof options.captureDiagnostics === 'boolean', 'Capture diagnostics must be a boolean.')
@@ -90,6 +96,7 @@ function recordingConfig(options, viewport, defaults) {
     audio: typeof options.audio === 'function' ? options.audio : createAudioConfig(options.audio, output, runDirectory),
     viewport: { ...viewport },
     video,
+    crf, encoderPreset, encoderThreads,
     captureQuality,
     captureDiagnostics: options.captureDiagnostics ?? false,
     scale,

@@ -375,3 +375,5 @@ To re-record the committed sample:
 ```sh
 npx traceframe record --url "file://$PWD/examples/fixture.html" --flow ./examples/fixture-flow.mjs --out ./examples/sample-output.mp4
 ```
+
+Use `--crf 18`, `--encoder-preset fast` and `--encoder-threads 0` to control the x264 export (API options `crf`, `encoderPreset`, `encoderThreads`). These are the defaults. Lower CRF gives higher quality and larger files. A slower preset spends more CPU time on compression. A positive thread count limits the video encoder's threads. Chromium capture quality is controlled separately.
