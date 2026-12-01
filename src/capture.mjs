@@ -80,7 +80,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     }
 
     signal.throwIfAborted()
-    capture = createJpegCapture(rawPath, { ...config.video, onError: cause => captureErrors.abort(new TraceframeError(`Could not save capture: ${cause.message}`, { code: 'CAPTURE_FAILED', cause })) })
+    capture = createJpegCapture(rawPath, { ...config.video, onPicture: stats?.observePicture, onError: cause => captureErrors.abort(new TraceframeError(`Could not save capture: ${cause.message}`, { code: 'CAPTURE_FAILED', cause })) })
     const initialPage = page
     if (browser) reservations.set(page, reservePage(page))
 
@@ -151,7 +151,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     await withDeadline(
       async (flowSignal) => {
         try {
-          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, signal: flowSignal, narration, switchTo })
+          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, signal: flowSignal, narration, switchTo, stats })
           const result = flow.run({ page, signal: flowSignal, ...api })
           // A synchronous flow must close its marks before queued microtasks run.
           if (typeof result?.then === 'function') await result

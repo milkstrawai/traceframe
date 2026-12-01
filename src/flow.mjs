@@ -56,7 +56,7 @@ export function secondsSince(clock) {
 }
 
 // With `narration` (narration.mjs), the helpers include say().
-export function createFlowApi({ page, trace, clock, viewport, signal, narration, switchTo }) {
+export function createFlowApi({ page, trace, clock, viewport, signal, narration, switchTo, stats }) {
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
@@ -178,8 +178,13 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
       if (!['start', 'center', 'end'].includes(block)) throw new TraceframeError('scroll() block must be start, center or end.', { code: 'INVALID_FLOW' })
       trace.targets.push({ at: secondsSince(clock) })
       if (duration !== undefined) durationSeconds(duration, 'scroll duration', { allowZero: true })
-      const { shown } = await alignScrollTarget(locator, signal, handles, block, duration)
-      if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+      const finish = stats?.beginScroll(clock)
+      try {
+        const { shown } = await alignScrollTarget(locator, signal, handles, block, duration)
+        if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+      } finally {
+        finish?.()
+      }
     }),
     async caption(text, { duration = 2, position, avoid } = {}) {
       if (typeof text !== 'string' || !text.trim() || ![undefined, 'top', 'bottom'].includes(position)) {

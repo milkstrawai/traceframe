@@ -455,3 +455,18 @@ test('cancelling a page switch stops its subscription and releases both pages', 
     }
   })
 })
+
+test('scroll diagnostics distinguish moving source pictures from a stationary target', async () => {
+  await withPage(async ({ page, options }) => {
+    await page.setContent('<body style="height:2000px;background:repeating-linear-gradient(red, blue 19px)"><button style="margin-top:1000px">Result</button></body>')
+    const result = await recordPage({ ...options, captureDiagnostics: true, flow: async ({ scroll, wait }) => {
+      const target = page.getByRole('button')
+      await scroll(target, { duration: 0.6 })
+      await wait(0.1)
+      await scroll(target, { duration: 0.6 })
+    } })
+    const [moving, still] = result.captureStats.scrolls
+    assert.ok(moving.end - moving.start >= 0.6 && moving.changedFrames > 1 && moving.changedFps > 0)
+    assert.equal(still.changedFrames, 0)
+  })
+})
