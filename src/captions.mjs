@@ -102,9 +102,10 @@ function overlapArea(a, b) {
   return width * height
 }
 
-export async function captionSubject(locator, signal) {
+export async function captionSubject(locator, signal, checkPage) {
   if (locator === undefined) return undefined
   if (typeof locator?.boundingBox !== 'function') throw new TraceframeError('Caption avoid must be a locator.', { code: 'INVALID_FLOW' })
+  checkPage?.(locator)
   const box = await locator.boundingBox({ signal })
   if (!box) throw new TraceframeError('The result to keep clear of the caption must be visible.', { code: 'FLOW_TARGET_MISSING' })
   return box

@@ -237,3 +237,13 @@ test('reports a voice-enabled flow that spoke no lines and makes no track', asyn
   assert.deepEqual(await narration.finish({ directory: tmpdir(), captions: true }), {})
   assert.match(warning.mock.calls[0].arguments[0], /flow spoke no lines/)
 })
+
+test('checks avoidance on the active page only for automatic caption placement', async () => {
+  const { narration, clock } = setup({ clips: { 'Saved.': clip(0, 0.01) } })
+  const avoid = { boundingBox: () => assert.fail('inactive page measured') }
+  const checkPage = () => { throw new Error('inactive page') }
+  const say = narration.narrator({ clock, checkPage })
+  await assert.rejects(say('Saved.', { avoid }), /inactive page/)
+  await say('Saved.', { avoid, caption: 'top' })
+  await narration.narrator({ clock, captions: false, checkPage })('Saved.', { avoid })
+})

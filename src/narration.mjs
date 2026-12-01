@@ -19,7 +19,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
 
   // The flow's say() helper. `click(locator, options, line)` is the flow's click: it waits for `line.beforePress`
   // before it presses, does not press once `line.signal` aborts, and returns when it pressed.
-  function narrator({ clock, signal: flowSignal, click }) {
+  function narrator({ clock, signal: flowSignal, click, captions = true, checkPage }) {
     // Lines are spoken one at a time: each waits for the speech before it to end and its audio to be made, even when
     // a say() is not awaited or an earlier one failed.
     let turn = Promise.resolve()
@@ -81,7 +81,10 @@ export function createNarration({ rate, speak, drawCaptions }) {
       if (captionText !== undefined && (typeof captionText !== 'string' || !captionText.trim())) {
         throw new TraceframeError('say() captionText must be a non-empty string.', { code: 'INVALID_FLOW' })
       }
-      const line = turn.then(async () => startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: await captionSubject(avoid, flowSignal) }))
+      const line = turn.then(async () => {
+        const box = captions && !caption ? await captionSubject(avoid, flowSignal, checkPage) : undefined
+        return startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: box })
+      })
       turn = line.then(({ speech, audio }) => Promise.allSettled([speech, audio])).catch(() => {})
       const { speech, action } = await line
       await Promise.all([speech, action])

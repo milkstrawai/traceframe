@@ -90,7 +90,7 @@ test('caller-owned captions use a fresh context in the connected browser', async
   process.env.CHROME_PATH = join(directory, 'missing-chromium')
   try {
     const take = await recordPage({ page, output: join(directory, 'take.mp4'), flow: async ({ caption }) => {
-      await caption('Saved', { duration: 0.1 })
+      await caption('Saved', { duration: 0.1, position: 'top', avoid: page.locator('missing') })
     } })
     assert.equal(take.captions[0].text, 'Saved')
     assert.deepEqual(browser.contexts(), [page.context()])

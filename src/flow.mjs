@@ -57,7 +57,7 @@ export function secondsSince(clock) {
 }
 
 // With `narration` (narration.mjs), the helpers include say().
-export function createFlowApi({ page, trace, clock, viewport, signal, narration, switchTo, stats }) {
+export function createFlowApi({ page, trace, clock, viewport, signal, narration, captions, switchTo, stats }) {
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
@@ -192,8 +192,7 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
         throw new TraceframeError('caption() needs text and an optional top or bottom position.', { code: 'INVALID_FLOW' })
       }
       const seconds = durationSeconds(duration, 'caption duration')
-      checkPage(avoid)
-      const box = await captionSubject(avoid, signal)
+      const box = position ? undefined : await captionSubject(avoid, signal, checkPage)
       signal?.throwIfAborted()
       const start = Math.max(0, secondsSince(clock))
       trace.labels ??= []
@@ -209,7 +208,7 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
     async wait(seconds) {
       await sleep(durationSeconds(seconds, 'wait', { allowZero: true }) * 1000)
     },
-    say: narration?.narrator({ clock, signal, click: press }) ?? (async () => {
+    say: narration?.narrator({ clock, signal, click: press, captions, checkPage }) ?? (async () => {
       throw new TraceframeError('say() needs voice: export voice = true from the flow file, or pass voice: true to recordPage.', { code: 'INVALID_FLOW' })
     }),
   }

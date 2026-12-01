@@ -151,7 +151,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     await withDeadline(
       async (flowSignal) => {
         try {
-          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, signal: flowSignal, narration, switchTo, stats })
+          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, signal: flowSignal, narration, captions: flow.voice?.captions, switchTo, stats })
           const result = flow.run({ page, signal: flowSignal, ...api })
           // A synchronous flow must close its marks before queued microtasks run.
           if (typeof result?.then === 'function') await result
