@@ -5,7 +5,8 @@ import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Worker } from 'node:worker_threads'
 
-import { chromium } from 'playwright'
+import { launchDrawingBrowser } from './browser.mjs'
+import { raceAbort } from './deadline.mjs'
 import { encoderOptions } from './config.mjs'
 import { runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
@@ -158,11 +159,10 @@ export async function savedTake(path) {
   return take
 }
 
-async function titleImage(path, scene, { width, height }, signal, executablePath) {
-  const browser = await chromium.launch({ executablePath, args: ['--disable-gpu'] })
-  try {
-    signal?.throwIfAborted()
-    const page = await browser.newPage({ viewport: { width, height } })
+async function titleImage(browser, path, scene, { width, height }, signal) {
+  signal?.throwIfAborted()
+  const page = await browser.newPage({ viewport: { width, height } })
+  async function draw() {
     await page.setContent('<style>*{box-sizing:border-box}body{margin:0;height:100vh;display:grid;place-items:center;padding:6vw;font:600 5vw/1.2 system-ui,sans-serif;text-align:center;overflow-wrap:anywhere}</style><main dir="auto"></main>')
     await page.evaluate(({ title, dark }) => {
       document.body.style.background = dark ? 'black' : 'white'
@@ -170,8 +170,12 @@ async function titleImage(path, scene, { width, height }, signal, executablePath
       document.querySelector('main').textContent = title
     }, { title: scene.title, dark: scene.card.background !== 'white' })
     await page.screenshot({ path })
+  }
+  try {
+    signal?.throwIfAborted()
+    await (signal ? raceAbort(draw(), signal) : draw())
   } finally {
-    await browser.close()
+    await page.close()
   }
 }
 
@@ -186,6 +190,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
   const lines = selected.flatMap(({ edit }) => edit.lines)
   const parts = [], metadata = [';FFMETADATA1']
   let frames = 0
+  let cardBrowser, cardExecutable
   let reportPart
   try {
     for (const { scene, take, browser, encoder, edit } of selected) {
@@ -196,7 +201,12 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
       reportPart = onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id, seconds: (frames - start) / fps + seconds, duration }))
       if (scene.card) {
         const png = join(scratch, 'title.png')
-        await titleImage(png, scene, take, signal, browser)
+        if (!cardBrowser || cardExecutable !== browser) {
+          await cardBrowser?.close()
+          cardBrowser = await launchDrawingBrowser(browser, signal)
+          cardExecutable = browser
+        }
+        await titleImage(cardBrowser, png, scene, take, signal)
         await part(['-loop', '1', '-framerate', String(fps), '-i', png], titleFrames, false, encoder,
           ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709'])
       }
@@ -233,7 +243,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
     await rename(movie, output)
     return { output, width, height, fps, duration, chapters, marks, lines, ...(captions.length && { captions }), lineCount: lines.length, ...(audio && { audio }) }
   } finally {
-    await rm(scratch, { recursive: true, force: true })
+    try { await cardBrowser?.close() } finally { await rm(scratch, { recursive: true, force: true }) }
   }
 
   // Copy complete video takes. Normalize audio to exact sample counts before joining, so AAC

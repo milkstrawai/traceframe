@@ -71,10 +71,11 @@ async function recordFlow({ config, flow, signal, page }) {
       await probeAudio(audio.path, signal)
     }
     const narrated = narration ? await narration.finish({ directory, trace, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
-    await narration?.close()
     const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
       .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
-    const silent = await silentOverlays(labels, { directory, trace, viewport: config.viewport, scale: config.scale, signal }, config.browser ?? process.env.CHROME_PATH)
+    const silent = await silentOverlays(labels, { directory, trace, viewport: config.viewport, scale: config.scale, signal },
+      page?.context().browser() ?? narration?.browser, config.browser ?? process.env.CHROME_PATH)
+    await narration?.close()
     const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: [...(narrated.captions ?? []), ...silent] })
     const lines = narrated.audio?.spoken ?? []
     const advice = graphicsAdvice(capture.graphics, Boolean(page))

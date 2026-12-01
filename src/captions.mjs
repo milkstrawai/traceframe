@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { chromium } from 'playwright'
+import { launchDrawingBrowser } from './browser.mjs'
 import { raceAbort } from './deadline.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
@@ -24,9 +24,9 @@ const STEP = 1 / 30
 
 // Saves each caption as a PNG with room for its shadow. Returns each caption's box at the bottom and where its image
 // starts, in CSS pixels.
-export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
+export async function drawCaptions(browser, { texts, viewport, scale, paths, signal }) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: scale })
-  try {
+  async function draw() {
     const page = await context.newPage()
     await page.setContent(CAPTION_PAGE)
     const caption = page.locator('#caption')
@@ -40,7 +40,7 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
         return element.scrollHeight <= element.clientHeight
       }, text)
       if (!whole) {
-        throw new TraceframeError(`A say() line is too long to caption at this viewport size: "${text.slice(0, 60)}…". Split it into shorter lines, or turn captions off with voice = { captions: false }.`, { code: 'INVALID_FLOW' })
+        throw new TraceframeError(`This text is too long to caption at this viewport size: "${text.slice(0, 60)}…". Split it into shorter captions.`, { code: 'INVALID_FLOW' })
       }
       const box = await caption.boundingBox()
       const image = { x: box.x - SHADOW, y: box.y - SHADOW }
@@ -48,6 +48,10 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
       drawn.push({ box, image })
     }
     return drawn
+  }
+  try {
+    signal?.throwIfAborted()
+    return await (signal ? raceAbort(draw(), signal) : draw())
   } finally {
     await context.close()
   }
@@ -117,13 +121,14 @@ export async function renderLabels({ labels, draw, directory, prefix, viewport, 
   })
 }
 
-export async function silentOverlays(labels, options, executablePath) {
-  if (!labels?.length) return []
-  const browser = await chromium.launch({ executablePath, args: ['--disable-gpu'] })
+export async function silentOverlays(labels, { signal, ...options }, borrowedBrowser, executablePath) {
+  if (!labels.length) return []
+  const browser = borrowedBrowser ?? await launchDrawingBrowser(executablePath, signal)
   try {
-    options.signal?.throwIfAborted()
-    return await renderLabels({ ...options, labels, prefix: 'silent-caption', draw: args => drawCaptions(browser, args) })
+    signal?.throwIfAborted()
+    return await renderLabels({ ...options, labels, prefix: 'silent-caption',
+      draw: args => drawCaptions(browser, { ...args, signal }) })
   } finally {
-    await browser.close()
+    if (!borrowedBrowser) await browser.close()
   }
 }

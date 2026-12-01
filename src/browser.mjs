@@ -58,6 +58,16 @@ export async function launchBrowser(config, { handleSignals, signal }) {
   return { browser: await launch('off'), graphics }
 }
 
+export async function launchDrawingBrowser(executablePath, signal) {
+  signal?.throwIfAborted()
+  try {
+    return await chromium.launch({ executablePath, args: ['--disable-gpu'],
+      handleSIGINT: !signal, handleSIGTERM: !signal, handleSIGHUP: !signal })
+  } catch (error) {
+    throw missingBrowserError(error, executablePath) ?? error
+  }
+}
+
 // Playwright's error for a missing browser executable, as one that says what to install; undefined for other errors.
 export function missingBrowserError(error, executablePath) {
   if (!/Executable doesn't exist/i.test(error.message)) return undefined

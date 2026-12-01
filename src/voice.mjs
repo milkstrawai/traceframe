@@ -73,11 +73,12 @@ export async function startVoice({ executablePath, signal }) {
       await window.tts.synth('Ready.')
       return window.tts.sampleRate
     })
-    return createNarration({
+    const narration = createNarration({
       rate,
       speak: (text) => page.evaluate((text) => window.tts.synth(text), text).catch(voiceFailed),
       drawCaptions: (options) => drawCaptions(browser, options).catch(voiceFailed),
     })
+    return { ...narration, browser }
   }
   try {
     return { ...await (signal ? raceAbort(start(), signal) : start()), close }

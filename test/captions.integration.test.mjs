@@ -5,9 +5,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { chromium } from 'playwright'
 
+import { launchDrawingBrowser } from '../src/browser.mjs'
 import { drawCaptions } from '../src/captions.mjs'
 import { runCommand } from '../src/ffmpeg.mjs'
-import { record } from '../src/index.mjs'
+import { record, recordPage } from '../src/index.mjs'
 
 test('draws whole captions that fit the viewport at either edge, even long ones on a small viewport', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-captions-'))
@@ -77,4 +78,37 @@ test('a silent flow exports a timed caption clear of the result and no audio str
   }
   assert.ok(await shade(caption.start + 0.25) < 65, 'caption background appears at the top')
   assert.ok(await shade(caption.end + 0.12) > 235, 'the top of the picture clears after the cue')
+})
+
+test('caller-owned captions use a fresh context in the connected browser', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-caller-caption-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 320, height: 240 } })
+  const previous = process.env.CHROME_PATH
+  process.env.CHROME_PATH = join(directory, 'missing-chromium')
+  try {
+    const take = await recordPage({ page, output: join(directory, 'take.mp4'), flow: async ({ caption }) => {
+      await caption('Saved', { duration: 0.1 })
+    } })
+    assert.equal(take.captions[0].text, 'Saved')
+    assert.deepEqual(browser.contexts(), [page.context()])
+    assert.equal(page.isClosed(), false)
+  } finally {
+    if (previous === undefined) delete process.env.CHROME_PATH
+    else process.env.CHROME_PATH = previous
+  }
+})
+
+test('drawing browsers leave process signals with a caller that supplies cancellation', async () => {
+  const signals = ['SIGINT', 'SIGTERM', 'SIGHUP']
+  const counts = () => signals.map(name => process.listenerCount(name))
+  const before = counts()
+  const browser = await launchDrawingBrowser(undefined, new AbortController().signal)
+  try {
+    assert.deepEqual(counts(), before)
+  } finally {
+    await browser.close()
+  }
 })
