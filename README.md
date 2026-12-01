@@ -176,6 +176,7 @@ export default async function ({ page, click, say }) {
 | `during` | A function to run while the line is spoken, such as `() => click(open)`. Pass it as the second argument or as `{ during }`. `say()` returns when both are done, and rejects as soon as it fails; a line still being spoken is then left out. Lines are spoken one at a time, so a `say()` inside it is spoken after this line. |
 | `click`, `on` | Click a locator as the line says `on`: the first match of that word or words, ignoring case. `duration` and `dwell` work as for `click()`. |
 | `captionText` | Display different text while speaking the original line, for example `say('sixty-three cents', { captionText: '$0.63' })`. Word-synced clicks still match the spoken text. |
+| `avoid` | A visible result locator whose bounds the caption should keep clear when the line begins. An explicit caption position takes precedence. |
 | `caption` | `'top'` or `'bottom'`, to fix where this line's caption goes. |
 
 Phonon gives no word timings, so Traceframe estimates where the word starts (within about 0.15 seconds in tests) and presses as it is said. If the pointer needs longer to reach the target than the line takes to reach the word, the line starts that much later.

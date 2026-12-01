@@ -54,8 +54,13 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
 // the bottom unless there, while it is shown, it would cover the element in use or the moving pointer, and the top
 // covers less. An element is in use from when the pointer sets off for it until it sets off elsewhere or the page
 // scrolls; a resting pointer is on it or of no interest. The top keeps the bottom's distance from the edge.
-export function captionY({ start, end, box, position }, trace, viewport) {
+export function captionY({ start, end, box, position, avoid }, trace, viewport) {
   const top = { ...box, y: viewport.height - box.y - box.height }
+  if (!position && avoid) {
+    const bottomArea = overlapArea(box, grow(avoid, TARGET_MARGIN))
+    const topArea = overlapArea(top, grow(avoid, TARGET_MARGIN))
+    if (bottomArea !== topArea) position = bottomArea < topArea ? 'bottom' : 'top'
+  }
   position ??= coverage(top, start, end, trace) < coverage(box, start, end, trace) ? 'top' : 'bottom'
   return position === 'top' ? top.y : box.y
 }
@@ -82,4 +87,18 @@ function grow({ x, y, width, height }, margin) {
 
 function overlaps(a, b) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+function overlapArea(a, b) {
+  const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+  const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+  return width * height
+}
+
+export async function captionSubject(locator, signal) {
+  if (locator === undefined) return undefined
+  if (typeof locator?.boundingBox !== 'function') throw new TraceframeError('Caption avoid must be a locator.', { code: 'INVALID_FLOW' })
+  const box = await locator.boundingBox({ signal })
+  if (!box) throw new TraceframeError('The result to keep clear of the caption must be visible.', { code: 'FLOW_TARGET_MISSING' })
+  return box
 }

@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { captionY } from './captions.mjs'
+import { captionSubject, captionY } from './captions.mjs'
 import { runFiles } from './config.mjs'
 import { raceAbort } from './deadline.mjs'
 import { TraceframeError } from './errors.mjs'
@@ -26,7 +26,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     let turn = Promise.resolve()
 
     // Starts a line's speech and its action together.
-    function startLine(text, { during, target, on, index, duration, dwell, caption, captionText }) {
+    function startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid }) {
       flowSignal?.throwIfAborted()
       const calledAt = secondsSince(clock)
       const audio = speak(text)
@@ -34,7 +34,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const stop = new AbortController()
       const signal = flowSignal ? AbortSignal.any([flowSignal, stop.signal]) : stop.signal
       const sleepUntil = (seconds, options) => delay(Math.max(0, seconds - secondsSince(clock)) * 1000, undefined, { signal, ...options })
-      const line = { text, caption, captionText }
+      const line = { text, caption, captionText, avoid }
       const action = Promise.resolve().then(during).finally(() => {
         if (typeof during === 'function') line.actionEndedAt = secondsSince(clock)
       })
@@ -73,7 +73,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     }
 
     return async function say(text, options = {}) {
-      const { during, click: target, on, duration, dwell, caption, captionText } = typeof options === 'function' ? { during: options } : options
+      const { during, click: target, on, duration, dwell, caption, captionText, avoid } = typeof options === 'function' ? { during: options } : options
       if (typeof text !== 'string' || !text.trim()) throw new TraceframeError('say() needs the text to speak.', { code: 'INVALID_FLOW' })
       if ((target === undefined) !== (on === undefined)) throw new TraceframeError('say() needs both click and on to click as a word is said.', { code: 'INVALID_FLOW' })
       const index = on === undefined ? undefined : wordIndex(text, on)
@@ -82,7 +82,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       if (captionText !== undefined && (typeof captionText !== 'string' || !captionText.trim())) {
         throw new TraceframeError('say() captionText must be a non-empty string.', { code: 'INVALID_FLOW' })
       }
-      const line = turn.then(() => startLine(text, { during, target, on, index, duration, dwell, caption, captionText }))
+      const line = turn.then(async () => startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: await captionSubject(avoid, flowSignal) }))
       turn = line.then(({ speech, audio }) => Promise.allSettled([speech, audio])).catch(() => {})
       const { speech, action } = await line
       await Promise.all([speech, action])
@@ -116,7 +116,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       captions: lines.map((line, index) => {
         const { box, image } = drawn[index]
         const { start, end } = spoken[index]
-        const y = captionY({ start, end, box, position: line.caption }, trace, viewport)
+        const y = captionY({ start, end, box, position: line.caption, avoid: line.avoid }, trace, viewport)
         return { path: paths[index], start, end, x: Math.round(image.x * scale), y: Math.round((image.y + y - box.y) * scale) }
       }),
     }

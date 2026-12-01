@@ -45,3 +45,12 @@ test('the flow can fix a caption at either edge', () => {
   assert.equal(captionY({ ...caption, position: 'top' }, trace(), viewport), 32)
   assert.equal(captionY({ ...caption, position: 'bottom' }, trace({ targets: [{ at: 2, box: saveBar }] }), viewport), 715)
 })
+
+test('a passive result near the bottom takes priority over the pointer', () => {
+  const viewport = { width: 500, height: 400 }
+  const box = { x: 50, y: 320, width: 400, height: 50 }
+  const line = { start: 0, end: 1, box, avoid: { x: 100, y: 330, width: 80, height: 20 } }
+  const trace = { targets: [{ at: 0, box: { x: 90, y: 30, width: 100, height: 40 } }], moves: [] }
+  assert.equal(captionY(line, trace, viewport), 30)
+  assert.equal(captionY({ ...line, position: 'bottom' }, trace, viewport), 320)
+})
