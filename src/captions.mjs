@@ -1,3 +1,6 @@
+import { join } from 'node:path'
+import { chromium } from 'playwright'
+import { raceAbort } from './deadline.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
 
@@ -101,4 +104,26 @@ export async function captionSubject(locator, signal) {
   const box = await locator.boundingBox({ signal })
   if (!box) throw new TraceframeError('The result to keep clear of the caption must be visible.', { code: 'FLOW_TARGET_MISSING' })
   return box
+}
+
+export async function renderLabels({ labels, draw, directory, prefix, viewport, scale, trace, signal }) {
+  const paths = labels.map((_, index) => join(directory, prefix + '-' + index + '.png'))
+  const drawing = draw({ texts: labels.map(label => label.captionText ?? label.text), viewport, scale, paths })
+  const drawn = await (signal ? raceAbort(drawing, signal) : drawing)
+  return labels.map(({ start, end, position, avoid }, index) => {
+    const { box, image } = drawn[index]
+    const y = captionY({ start, end, box, position, avoid }, trace, viewport)
+    return { path: paths[index], start, end, x: Math.round(image.x * scale), y: Math.round((image.y + y - box.y) * scale) }
+  })
+}
+
+export async function silentOverlays(labels, options, executablePath) {
+  if (!labels?.length) return []
+  const browser = await chromium.launch({ executablePath, args: ['--disable-gpu'] })
+  try {
+    options.signal?.throwIfAborted()
+    return await renderLabels({ ...options, labels, prefix: 'silent-caption', draw: args => drawCaptions(browser, args) })
+  } finally {
+    await browser.close()
+  }
 }

@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
+import { captionSubject } from './captions.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
 
@@ -158,6 +159,18 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
       const { shown } = await alignScrollTarget(locator, signal, handles, block)
       if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
     }),
+    async caption(text, { duration = 2, position, avoid } = {}) {
+      if (typeof text !== 'string' || !text.trim() || ![undefined, 'top', 'bottom'].includes(position)) {
+        throw new TraceframeError('caption() needs text and an optional top or bottom position.', { code: 'INVALID_FLOW' })
+      }
+      const seconds = durationSeconds(duration, 'caption duration')
+      const box = await captionSubject(avoid, signal)
+      signal?.throwIfAborted()
+      const start = Math.max(0, secondsSince(clock))
+      trace.labels ??= []
+      trace.labels.push({ text, start, end: start + seconds, position, avoid: box })
+      await sleep(seconds * 1000)
+    },
     mark(name) {
       // A listener on a caller-owned page can outlive the flow, even after a failed take.
       if (trace.end !== undefined || signal?.aborted) return

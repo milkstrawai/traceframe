@@ -130,7 +130,7 @@ async function assemble(selected, output, signal) {
   check(selected.every(({ take }) => take.width === width && take.height === height && take.fps === fps), 'Scene dimensions and frame rates must match.')
   await mkdir(dirname(output), { recursive: true })
   const scratch = await mkdtemp(join(dirname(output), '.traceframe-assembly-'))
-  const marks = [], lines = [], chapters = [], files = [], metadata = [';FFMETADATA1']
+  const marks = [], lines = [], captions = [], chapters = [], files = [], metadata = [';FFMETADATA1']
   let frames = 0
   try {
     for (const { scene, take } of selected) {
@@ -152,6 +152,10 @@ async function assemble(selected, output, signal) {
           if (mark.at >= from / fps && (mark.at < to / fps || (to === total && mark.at === to / fps))) {
             marks.push({ ...mark, scene: scene.id, at: offset + mark.at })
           }
+        }
+        for (const caption of take.captions ?? []) {
+          const start = Math.max(from / fps, caption.start), end = Math.min(to / fps, caption.end)
+          if (start < end) captions.push({ ...caption, scene: scene.id, start: offset + start, end: offset + end })
         }
         for (const line of take.lines ?? []) {
           if (line.end <= from / fps || line.start >= to / fps) continue
@@ -183,7 +187,7 @@ async function assemble(selected, output, signal) {
     check(Math.round(duration * fps) === frames, 'Assembled video length differs from the scene timeline.')
     signal?.throwIfAborted()
     await rename(movie, output)
-    return { output, width, height, fps, duration, chapters, marks, lines, lineCount: lines.length, ...(audio && { audio }) }
+    return { output, width, height, fps, duration, chapters, marks, lines, ...(captions.length && { captions }), lineCount: lines.length, ...(audio && { audio }) }
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }

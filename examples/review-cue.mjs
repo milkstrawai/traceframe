@@ -5,13 +5,16 @@ import { basename, dirname, isAbsolute, join, resolve, win32 } from 'node:path'
 
 const [summaryPath, kind, number, ...extra] = process.argv.slice(2)
 if (!summaryPath || extra.length || Boolean(kind) !== Boolean(number)) {
-  throw new Error('Usage: node review-cue.mjs summary.json [line|click|mark number]')
+  throw new Error('Usage: node review-cue.mjs summary.json [line|click|mark|caption number]')
 }
-const { output, duration, fps, lines = [], marks = [] } = JSON.parse(await readFile(summaryPath, 'utf8'))
+const { output, duration, fps, lines = [], marks = [], captions = [] } = JSON.parse(await readFile(summaryPath, 'utf8'))
 const cues = []
 for (const [i, line] of lines.entries()) {
   cues.push({ kind: 'line', number: i + 1, at: line.start, end: line.end, text: line.text })
   if (line.click) cues.push({ kind: 'click', number: i + 1, at: line.click.at, text: line.click.word })
+}
+for (const [i, caption] of captions.entries()) {
+  cues.push({ kind: 'caption', number: i + 1, at: caption.start, end: caption.end, text: caption.text })
 }
 for (const [i, mark] of marks.entries()) {
   cues.push({ kind: 'mark', number: i + 1, at: mark.at, text: mark.name })

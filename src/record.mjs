@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 
 import { createAudioConfig, createConfig, createPageConfig } from './config.mjs'
 import { graphicsAdvice } from './browser.mjs'
+import { silentOverlays } from './captions.mjs'
 import { captureFlow } from './capture.mjs'
 import { addDiagnostics, retainedFile } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
@@ -68,7 +69,10 @@ async function recordFlow({ config, flow, signal, page }) {
     }
     const narrated = narration ? await narration.finish({ directory, trace, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
     await narration?.close()
-    const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: narrated.captions })
+    const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
+      .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
+    const silent = await silentOverlays(labels, { directory, trace, viewport: config.viewport, scale: config.scale, signal }, config.browser ?? process.env.CHROME_PATH)
+    const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: [...(narrated.captions ?? []), ...silent] })
     const lines = narrated.audio?.spoken ?? []
     const advice = graphicsAdvice(capture.graphics, Boolean(page))
     return {
@@ -81,6 +85,7 @@ async function recordFlow({ config, flow, signal, page }) {
       duration,
       startedAt: capture.startedAt,
       marks: trace.marks,
+      ...(labels.length && { captions: labels.map(({ text, start, end }) => ({ text, start, end })) }),
       moveCount: trace.moves.length,
       clickCount: trace.clicks.length,
       ...(narration ? { lineCount: lines.length, lines } : {}),

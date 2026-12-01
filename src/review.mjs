@@ -9,6 +9,9 @@ export async function reviewTake({ summary, signal }) {
     cues.push({ kind: 'line', number: index + 1, text: line.text, at: line.start, end: line.end })
     if (line.click) cues.push({ kind: 'click', number: index + 1, text: line.click.word, at: line.click.at })
   }
+  for (const [index, caption] of (take.captions ?? []).entries()) {
+    cues.push({ kind: 'caption', number: index + 1, text: caption.text, at: caption.start, end: caption.end })
+  }
   for (const [index, mark] of (take.marks ?? []).entries()) {
     cues.push({ kind: 'mark', number: index + 1, text: mark.name, at: mark.at })
   }
