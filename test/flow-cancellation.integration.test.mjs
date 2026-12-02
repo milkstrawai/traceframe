@@ -141,3 +141,15 @@ test('cancellation after a press still releases the mouse button', { timeout: 15
     assert.deepEqual(await page.evaluate(() => events), ['mousedown', 'mouseup'])
   })
 })
+
+test('a cancelled timed scroll stays stopped on the caller page', async () => {
+  await withPage('<button style="margin-block:1600px">Result</button>', async ({ page, controller, api }) => {
+    const outcome = assert.rejects(api.scroll(page.locator('button'), { duration: 2 }))
+    await page.waitForFunction(() => scrollY > 10 && scrollY < 1000)
+    controller.abort(new Error('stop scroll'))
+    await outcome
+    const stopped = await page.evaluate(() => scrollY)
+    await new Promise(resolve => setTimeout(resolve, 200))
+    assert.equal(await page.evaluate(() => scrollY), stopped)
+  })
+})

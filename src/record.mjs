@@ -5,7 +5,8 @@ import { dirname, join } from 'node:path'
 
 import { createAudioConfig, createConfig, createPageConfig } from './config.mjs'
 import { graphicsAdvice } from './browser.mjs'
-import { captureFlow } from './capture.mjs'
+import { silentOverlays } from './captions.mjs'
+import { captureFlow, reservePage } from './capture.mjs'
 import { addDiagnostics, retainedFile } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
 import { createFlow, loadFlow } from './flow.mjs'
@@ -14,7 +15,6 @@ import { TraceframeError } from './errors.mjs'
 import { startVoice } from './voice.mjs'
 
 const { version } = createRequire(import.meta.url)('../package.json')
-const activePages = new WeakSet()
 
 export async function record(options = {}) {
   const { signal } = options
@@ -31,16 +31,16 @@ export async function recordPage(options = {}) {
   signal?.throwIfAborted()
   const config = createPageConfig(options)
   const flow = createFlow(options.flow, config.viewport, options.initialPointer, options.voice)
-  if (activePages.has(page)) throw new TraceframeError('This page is already being recorded by Traceframe.', { code: 'PAGE_RECORDING_ACTIVE' })
-  activePages.add(page)
+  const release = reservePage(page)
   try {
     return await recordFlow({ config, flow, signal, page })
   } finally {
-    activePages.delete(page)
+    release()
   }
 }
 
 async function recordFlow({ config, flow, signal, page }) {
+  config.onProgress?.({ phase: 'startup' })
   const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), signal }).catch(error => {
     signal?.throwIfAborted()
     throw error
@@ -56,7 +56,11 @@ async function recordFlow({ config, flow, signal, page }) {
   let failed = false
   try {
     // Voice starts before the browser, so a missing package or a failed model download cannot waste a take.
-    if (flow.voice) narration = await startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal })
+    if (flow.voice) {
+      config.onProgress?.({ phase: 'voice' })
+      narration = await startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal })
+    }
+    config.onProgress?.({ phase: 'prepare' })
     capture = await captureFlow({ config, flow, directory, signal, page, narration })
     const { rawPath, trace } = capture
     // Before the narration is written, so audio returned at its path is refused rather than overwritten.
@@ -67,8 +71,12 @@ async function recordFlow({ config, flow, signal, page }) {
       await probeAudio(audio.path, signal)
     }
     const narrated = narration ? await narration.finish({ directory, trace, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
+    const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
+      .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
+    const silent = await silentOverlays(labels, { directory, trace, viewport: config.viewport, scale: config.scale, signal },
+      page?.context().browser() ?? narration?.browser, config.browser ?? process.env.CHROME_PATH)
     await narration?.close()
-    const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: narrated.captions })
+    const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: [...(narrated.captions ?? []), ...silent] })
     const lines = narrated.audio?.spoken ?? []
     const advice = graphicsAdvice(capture.graphics, Boolean(page))
     return {
@@ -81,6 +89,7 @@ async function recordFlow({ config, flow, signal, page }) {
       duration,
       startedAt: capture.startedAt,
       marks: trace.marks,
+      ...(labels.length && { captions: labels.map(({ text, start, end }) => ({ text, start, end })) }),
       moveCount: trace.moves.length,
       clickCount: trace.clicks.length,
       ...(narration ? { lineCount: lines.length, lines } : {}),

@@ -73,11 +73,12 @@ export async function startVoice({ executablePath, signal }) {
       await window.tts.synth('Ready.')
       return window.tts.sampleRate
     })
-    return createNarration({
+    const narration = createNarration({
       rate,
       speak: (text) => page.evaluate((text) => window.tts.synth(text), text).catch(voiceFailed),
       drawCaptions: (options) => drawCaptions(browser, options).catch(voiceFailed),
     })
+    return { ...narration, browser }
   }
   try {
     return { ...await (signal ? raceAbort(start(), signal) : start()), close }
@@ -140,4 +141,12 @@ async function downloadModel(signal) {
     }
   }
   return directory
+}
+
+// Download and load the same model a narrated recording will use, before opening the app.
+export async function prepareVoice({ browser = process.env.CHROME_PATH, signal } = {}) {
+  signal?.throwIfAborted()
+  const voice = await startVoice({ executablePath: browser, signal })
+  await voice.close()
+  return { ready: true, version: PHONON_VERSION }
 }

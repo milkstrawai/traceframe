@@ -10,7 +10,7 @@ const MAX_BUFFER_BYTES = 64 * 1024 * 1024
 // same output frame when export resamples to a fixed frame rate.
 const TIMESTAMP_SCALE_NS = 1_000
 
-export function createJpegCapture(path, { width, height, fps, onError }) {
+export function createJpegCapture(path, { width, height, fps, onError, onPicture }) {
   const output = createWriteStream(path)
   let error, origin, newest = -Infinity, last, bufferedBytes = 0, draining, closing
   const pending = []
@@ -24,6 +24,7 @@ export function createJpegCapture(path, { width, height, fps, onError }) {
 
   async function write(frame) {
     if (frame.timestamp < (last?.timestamp ?? origin)) { stats.lateFrames++; return }
+    onPicture?.(frame, last)
     const started = performance.now()
     try {
       await new Promise((resolve, reject) => {

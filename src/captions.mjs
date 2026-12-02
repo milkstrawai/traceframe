@@ -1,8 +1,10 @@
+import { join } from 'node:path'
+import { launchDrawingBrowser } from './browser.mjs'
+import { raceAbort } from './deadline.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
 
-// The recording guide's caption recipe, drawn at the bottom of the viewport. A caption stays 32 pixels from both edges,
-// so its image, shadow included, fits the viewport at the top too.
+// Draw at the bottom of the viewport with room for the shadow at either caption position.
 const CAPTION_PAGE = `<!doctype html><style>
 body { margin: 0; background: transparent }
 #bar { position: fixed; left: 24px; right: 24px; bottom: 32px; display: flex; justify-content: center }
@@ -21,9 +23,9 @@ const STEP = 1 / 30
 
 // Saves each caption as a PNG with room for its shadow. Returns each caption's box at the bottom and where its image
 // starts, in CSS pixels.
-export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
+export async function drawCaptions(browser, { texts, viewport, scale, paths, signal }) {
   const context = await browser.newContext({ viewport, deviceScaleFactor: scale })
-  try {
+  async function draw() {
     const page = await context.newPage()
     await page.setContent(CAPTION_PAGE)
     const caption = page.locator('#caption')
@@ -37,7 +39,7 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
         return element.scrollHeight <= element.clientHeight
       }, text)
       if (!whole) {
-        throw new TraceframeError(`A say() line is too long to caption at this viewport size: "${text.slice(0, 60)}…". Split it into shorter lines, or turn captions off with voice = { captions: false }.`, { code: 'INVALID_FLOW' })
+        throw new TraceframeError(`This text is too long to caption at this viewport size: "${text.slice(0, 60)}…". Split it into shorter captions.`, { code: 'INVALID_FLOW' })
       }
       const box = await caption.boundingBox()
       const image = { x: box.x - SHADOW, y: box.y - SHADOW }
@@ -45,6 +47,10 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
       drawn.push({ box, image })
     }
     return drawn
+  }
+  try {
+    signal?.throwIfAborted()
+    return await (signal ? raceAbort(draw(), signal) : draw())
   } finally {
     await context.close()
   }
@@ -54,8 +60,13 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths }) {
 // the bottom unless there, while it is shown, it would cover the element in use or the moving pointer, and the top
 // covers less. An element is in use from when the pointer sets off for it until it sets off elsewhere or the page
 // scrolls; a resting pointer is on it or of no interest. The top keeps the bottom's distance from the edge.
-export function captionY({ start, end, box, position }, trace, viewport) {
+export function captionY({ start, end, box, position, avoid }, trace, viewport) {
   const top = { ...box, y: viewport.height - box.y - box.height }
+  if (!position && avoid) {
+    const bottomArea = overlapArea(box, grow(avoid, TARGET_MARGIN))
+    const topArea = overlapArea(top, grow(avoid, TARGET_MARGIN))
+    if (bottomArea !== topArea) position = bottomArea < topArea ? 'bottom' : 'top'
+  }
   position ??= coverage(top, start, end, trace) < coverage(box, start, end, trace) ? 'top' : 'bottom'
   return position === 'top' ? top.y : box.y
 }
@@ -82,4 +93,42 @@ function grow({ x, y, width, height }, margin) {
 
 function overlaps(a, b) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
+function overlapArea(a, b) {
+  const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x))
+  const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y))
+  return width * height
+}
+
+export async function captionSubject(locator, signal, checkPage) {
+  if (locator === undefined) return undefined
+  if (typeof locator?.boundingBox !== 'function') throw new TraceframeError('Caption avoid must be a locator.', { code: 'INVALID_FLOW' })
+  checkPage?.(locator)
+  const box = await locator.boundingBox({ signal })
+  if (!box) throw new TraceframeError('The result to keep clear of the caption must be visible.', { code: 'FLOW_TARGET_MISSING' })
+  return box
+}
+
+export async function renderLabels({ labels, draw, directory, prefix, viewport, scale, trace, signal }) {
+  const paths = labels.map((_, index) => join(directory, prefix + '-' + index + '.png'))
+  const drawing = draw({ texts: labels.map(label => label.captionText ?? label.text), viewport, scale, paths })
+  const drawn = await (signal ? raceAbort(drawing, signal) : drawing)
+  return labels.map(({ start, end, position, avoid }, index) => {
+    const { box, image } = drawn[index]
+    const y = captionY({ start, end, box, position, avoid }, trace, viewport)
+    return { path: paths[index], start, end, x: Math.round(image.x * scale), y: Math.round((image.y + y - box.y) * scale) }
+  })
+}
+
+export async function silentOverlays(labels, { signal, ...options }, borrowedBrowser, executablePath) {
+  if (!labels.length) return []
+  const browser = borrowedBrowser ?? await launchDrawingBrowser(executablePath, signal)
+  try {
+    signal?.throwIfAborted()
+    return await renderLabels({ ...options, labels, prefix: 'silent-caption',
+      draw: args => drawCaptions(browser, { ...args, signal }) })
+  } finally {
+    if (!borrowedBrowser) await browser.close()
+  }
 }

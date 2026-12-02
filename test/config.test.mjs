@@ -124,3 +124,13 @@ test('callback audio cannot use a reserved file in a relative temporary director
     assert.throws(() => createAudioConfig({ path: `traceframe-take/${name}` }, resolve('video.mp4'), 'traceframe-take'), /reserved recording file/)
   }
 })
+
+test('both recording APIs validate the x264 quality, speed and thread budget', () => {
+  for (const config of [opts => createConfig({ ...base, ...opts }), opts => createPageConfig({ page, ...opts })]) {
+    const chosen = config({ crf: 22, encoderPreset: 'slow', encoderThreads: 2 })
+    assert.deepEqual([chosen.crf, chosen.encoderPreset, chosen.encoderThreads], [22, 'slow', 2])
+    for (const bad of [{ crf: 52 }, { encoderPreset: 'quick' }, { encoderThreads: -1 }]) {
+      assert.throws(() => config(bad), { code: 'INVALID_CONFIG' })
+    }
+  }
+})

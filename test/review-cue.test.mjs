@@ -32,6 +32,8 @@ test('cue review follows an archived take and extracts frames on either side of 
     assert.deepEqual(await pixels(join(clips, name)), await pixels(saved, ['-vf', `select='eq(n,${index})'`]))
   }
 
-  await rm(saved)
+  await writeFile(summary, JSON.stringify({ output: '../demo.mp4', fps: 60, duration: 5, marks: [{ name: 'transition', at: 4.15 }] }))
   assert.deepEqual(await pixels(join(await review(), 'after.png')), await pixels(original))
+  await rm(original)
+  await assert.rejects(review(), /ENOENT/)
 })

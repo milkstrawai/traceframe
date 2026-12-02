@@ -1112,3 +1112,85 @@ for (const nested of [false, true]) {
     })
   })
 }
+
+test('re-aims once at a moving control before pressing and never double-submits', async () => {
+  for (const shifts of [1, 2]) {
+    await withPage('<button style="position:absolute;left:100px;top:100px">Submit</button>', async ({ page, api, trace }) => {
+      await page.locator('button').evaluate((button, remaining) => {
+        window.presses = 0
+        button.onpointerenter = () => { if (remaining-- > 0) button.style.left = button.offsetLeft + 140 + 'px' }
+        button.onpointerdown = () => window.presses++
+      }, shifts)
+      const click = api.click(page.getByRole('button'), { duration: 0.05, dwell: 0 })
+      if (shifts === 1) await click
+      else await assert.rejects(click, { code: 'FLOW_TARGET_MOVED' })
+      assert.equal(await page.evaluate(() => window.presses), shifts === 1 ? 1 : 0)
+      assert.equal(trace.clicks.length, shifts === 1 ? 1 : 0)
+    })
+  }
+})
+
+test('paces a scroll through nested panels and keeps native margin alignment', async () => {
+  await withPage(`<main style="margin-top:900px;height:180px;overflow:auto"><section
+    style="height:1500px"><h2 style="margin-top:700px;scroll-margin-top:24px">Result</h2>
+    </section></main><footer style="height:1200px"></footer>`, async ({ page, api }) => {
+    const target = page.getByRole('heading')
+    await assert.rejects(api.scroll(target, { duration: -1 }), { code: 'INVALID_FLOW' })
+    for (const duration of [0, 0.2, 0.65]) {
+      await page.evaluate(() => {
+        scrollTo(0, 0)
+        document.querySelector('main').scrollTop = 0
+        window.positions = []
+        document.onscroll = () => positions.push(scrollY)
+      })
+      const before = performance.now()
+      await api.scroll(target, { duration, block: 'start' })
+      assert.ok(performance.now() - before >= duration * 1000)
+      const { positions, final, inner } = await page.evaluate(() => ({
+        positions, final: scrollY, inner: document.querySelector('main').scrollTop,
+      }))
+      assert.ok(final > 0 && inner > 0)
+      assert.ok(Math.abs((await target.boundingBox()).y - 24) < 2)
+      if (duration) assert.ok(positions.some(y => y > 0 && y < final), 'an intermediate position was painted')
+    }
+  })
+})
+
+test('a timed scroll glides between snap points with a shorter locator timeout', async () => {
+  await withPage('<main style="overflow:auto;height:180px;scroll-snap-type:y mandatory!important"><style>section{height:180px;scroll-snap-align:start}</style><section>A</section><section>B</section><section>C</section></main>', async ({ page, api }) => {
+    page.setDefaultTimeout(400)
+    await page.locator('main').evaluate(el => {
+      window.offsets = []
+      el.onscroll = () => offsets.push(el.scrollTop)
+    })
+    await api.scroll(page.locator('section').last(), { duration: 0.8, block: 'start' })
+    const result = await page.locator('main').evaluate(el => [el.scrollTop, el.style.scrollSnapType,
+      el.style.getPropertyPriority('scroll-snap-type'), offsets.some(offset => offset % 180 !== 0)])
+    assert.deepEqual(result, [360, 'y mandatory', 'important', true])
+  })
+})
+
+test('replacing the target iframe restores snap styles on its surviving parent panel', async () => {
+  await withPage('<style>section{height:180px;scroll-snap-align:start}</style><main style="overflow:auto;height:180px;scroll-snap-type:y mandatory!important"><section></section><section></section><section><iframe srcdoc="<button>Result</button>"></iframe></section></main>', async ({ page, api }) => {
+    await page.locator('main').evaluate(panel => {
+      panel.onscroll = () => {
+        if (panel.scrollTop <= 0 || panel.style.scrollSnapType !== 'none') return
+        panel.onscroll = null
+        const frame = panel.querySelector('iframe')
+        frame.replaceWith(frame.cloneNode(true))
+        panel.dataset.replaced = 'true'
+      }
+    })
+    await api.scroll(page.frameLocator('iframe').getByRole('button'), { duration: 0.8, block: 'start' })
+    assert.deepEqual(await page.locator('main').evaluate(el => [el.dataset.replaced, el.style.scrollSnapType,
+      el.style.getPropertyPriority('scroll-snap-type')]), ['true', 'y mandatory', 'important'])
+  })
+})
+
+test('timed scrolls to competing snap sections finish in call order and restore the panel', async () => {
+  await withPage('<style>section{height:180px;scroll-snap-align:start}</style><main style="overflow:auto;height:180px;scroll-snap-type:y mandatory!important"><section></section><section><button>B</button></section><section><button>A</button></section></main>', async ({ page, api }) => {
+    await Promise.all(['A', 'B'].map(name => api.scroll(page.getByRole('button', { name }), { duration: 0.6 })))
+    assert.deepEqual(await page.locator('main').evaluate(el => [el.scrollTop, el.style.scrollSnapType,
+      el.style.getPropertyPriority('scroll-snap-type')]), [180, 'y mandatory', 'important'])
+  })
+})

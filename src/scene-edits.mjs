@@ -1,0 +1,101 @@
+import { TraceframeError } from './errors.mjs'
+
+export function checkScene(condition, message) {
+  if (!condition) throw new TraceframeError(message, { code: 'INVALID_SCENE' })
+}
+
+export function checkEdits({ cuts = [], endHold = 0 }) {
+  checkScene(Number.isFinite(endHold) && endHold >= 0, 'endHold must be a nonnegative number of seconds.')
+  checkScene(Array.isArray(cuts) && cuts.every(cut => Array.isArray(cut) && cut.length === 2),
+    'Scene cuts must be an array of [from, to] pairs.')
+}
+
+// Keep both the authored cut (which cues belong to it) and its representable video
+// interval. Choose the nearest frame boundary that preserves adjacent speech.
+export function planScene(scene, take, firstFrame) {
+  const { fps, duration, marks = [], lines = [], captions = [] } = take
+  const total = Math.round(duration * fps)
+  const titleFrames = scene.card ? Math.max(1, Math.round(scene.card.duration * fps)) : 0
+  const holdFrames = Math.round((scene.endHold ?? 0) * fps)
+  const cuts = (scene.cuts ?? []).map(pair => pair.map(seconds)).sort((a, b) => a[0] - b[0])
+  const ranges = []
+  let cursor = 0
+  let output = firstFrame + titleFrames
+  const splice = new Map()
+  for (const [i, [start, end]] of cuts.entries()) {
+    checkScene(start < end && (!i || start >= cuts[i - 1][1]), 'Cuts must be nonoverlapping and at least one frame long.')
+    const startTick = tick(start), endTick = tick(end)
+    let from = Math.round(startTick), to = Math.round(endTick)
+    for (const line of lines) {
+      const speechStart = tick(line.start), speechEnd = tick(line.end)
+      if (speechEnd <= startTick) from = Math.max(from, Math.ceil(speechEnd))
+      else if (speechStart >= endTick) to = Math.min(to, Math.floor(speechStart))
+      else {
+        checkScene(speechStart >= startTick && speechEnd <= endTick, 'A cut splits a narration line. Move the cut outside the spoken interval.')
+        from = Math.min(from, Math.floor(speechStart))
+        to = Math.max(to, Math.ceil(speechEnd))
+      }
+    }
+    checkScene(lines.every(line => tick(line.start) < startTick || tick(line.end) > endTick || (tick(line.start) >= from && tick(line.end) <= to)),
+      'A cut splits a narration line. Move the cut outside the spoken interval.')
+    checkScene(from >= cursor && from < to, 'Cuts must be nonoverlapping and at least one frame long.')
+    keep(cursor, from)
+    splice.set(end, output / fps)
+    cursor = to
+  }
+  keep(cursor, total)
+  checkScene(ranges.length, 'A scene must keep at least one frame.')
+  const endFrame = output + holdFrames
+  const parts = [...ranges]
+  if (titleFrames) parts.unshift({ kind: 'card', startFrame: firstFrame, endFrame: firstFrame + titleFrames })
+  if (holdFrames) parts.push({ kind: 'hold', from: ranges.at(-1).to - 1, startFrame: output, endFrame })
+  const chapter = { id: scene.id, title: scene.title, start: firstFrame / fps, contentStart: (firstFrame + titleFrames) / fps,
+    end: endFrame / fps, take: take.output }
+  const keptMarks = marks.filter(mark => !cuts.some(([from, to]) => mark.at >= from && mark.at < to))
+    .map(mark => ({ ...mark, scene: scene.id, at: splice.get(mark.at) ?? mapped(mark.at) }))
+  const keptLines = []
+  for (const line of lines) {
+    if (cuts.some(([from, to]) => tick(line.start) >= tick(from) && tick(line.end) <= tick(to))) continue
+    checkScene(ranges.some(({ from, to }) => (from === 0 || tick(line.start) >= from) && (to === total || tick(line.end) <= to)),
+      'A cut splits a narration line. Move the cut outside the spoken interval.')
+    const end = mapped(line.end)
+    keptLines.push({ ...line, scene: scene.id, start: mapped(line.start), end,
+      overrun: mapped(line.end + (line.overrun ?? 0)) - end,
+      ...(line.click && { click: { ...line.click, at: mapped(line.click.at) } }) })
+  }
+  const keptCaptions = []
+  const lastPicture = (ranges.at(-1).to - 1) / fps
+  for (const caption of captions) {
+    const start = mapped(caption.start)
+    const held = holdFrames > 0 && caption.start <= lastPicture && lastPicture <= caption.end
+    const end = held ? chapter.end : mapped(caption.end)
+    if (start < end) keptCaptions.push({ ...caption, scene: scene.id, start, end })
+  }
+  return { total, parts, firstFrame, endFrame, chapter, marks: keptMarks, lines: keptLines, captions: keptCaptions }
+
+  function seconds(value) {
+    if (typeof value === 'string') {
+      const matches = marks.filter(mark => mark.name === value)
+      checkScene(matches.length === 1, 'A cut must name exactly one mark: ' + value)
+      value = matches[0].at
+    }
+    checkScene(Number.isFinite(value) && value >= 0 && value <= duration, 'Cut endpoints must be seconds within the take or names of marks.')
+    return value
+  }
+  function tick(at) {
+    if (at === duration) return total
+    const value = at * fps, nearest = Math.round(value)
+    return Math.abs(value - nearest) <= Number.EPSILON * value ? nearest : value
+  }
+  function keep(from, to) {
+    if (to <= from) return
+    ranges.push({ kind: 'take', from, to, startFrame: output, endFrame: output + (to - from) })
+    output += to - from
+  }
+  function mapped(at) {
+    for (const range of ranges) {
+      if (at < range.to / fps) return range.startFrame / fps + Math.max(0, at - range.from / fps)
+    }
+    return output / fps
+  }
+}

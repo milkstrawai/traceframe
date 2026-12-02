@@ -395,3 +395,90 @@ test('a capture write failure rejects promptly, preserves the old output and rel
     await checkVideo(options.output, viewport.width, viewport.height)
   })
 })
+
+test('records the opener, a popup, and the opener again on one timeline', { timeout: 30_000 }, async () => {
+  await withPage(async ({ options, page }) => {
+    await page.setContent('<body style="background:red"><button onclick="window.open()">Open</button></body>')
+    const result = await recordPage({ ...options, flow: async ({ click, switchPage, wait, mark }) => {
+      await wait(0.15)
+      mark('opener')
+      const opened = page.waitForEvent('popup')
+      await click(page.locator('button'), { duration: 0.02, dwell: 0 })
+      const popup = await opened
+      await popup.setContent('<body style="background:blue"><button onclick="this.textContent=1">Save</button></body>')
+      assert.equal(await switchPage(popup), popup)
+      await assert.rejects(recordPage({ ...options, page: popup, flow() {} }), { code: 'PAGE_RECORDING_ACTIVE' })
+      await assert.rejects(click(page.locator('button')), { code: 'INVALID_FLOW' })
+      await click(popup.locator('button'), { duration: 0.02, dwell: 0 })
+      assert.equal(await popup.locator('button').textContent(), '1')
+      mark('popup')
+      await wait(0.15)
+      await popup.close()
+      await switchPage(page)
+      await wait(0.15)
+      mark('returned')
+      await wait(0.1)
+    } })
+    assert.equal(result.clickCount, 2)
+    for (const { at, name } of result.marks) {
+      const { stdout } = await run('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', result.output, '-vf', 'crop=2:2:200:150', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+      assert.ok(name === 'popup' ? stdout[2] > 220 && stdout[0] < 30 : stdout[0] > 220 && stdout[2] < 30, name)
+    }
+  })
+})
+
+test('a rejected popup preflight leaves it available while the opener is still recording', async () => {
+  await withPage(async ({ options, context, directory }) => {
+    const popup = await context.newPage()
+    await popup.setViewportSize({ width: 240, height: 160 })
+    await recordPage({ ...options, flow: async ({ switchPage, mark }) => {
+      await assert.rejects(switchPage(popup), { code: 'CAPTURE_SIZE_MISMATCH' })
+      await recordPage({ page: popup, output: join(directory, 'popup.mp4'), postRoll: 0, flow: ({ wait }) => wait(0.1) })
+      mark('still recording opener')
+    } })
+  })
+})
+
+test('a switch to a page with a caller screencast leaves that subscription running', async () => {
+  await withPage(async ({ options, context }) => {
+    const other = await context.newPage()
+    await other.screencast.start({ onFrame() {} })
+    await assert.rejects(recordPage({ ...options, flow: ({ switchPage }) => switchPage(other) }), /already started/)
+    await assert.rejects(other.screencast.start(), /already started/)
+    await other.screencast.stop()
+    await recordPage({ ...options, page: other, flow: ({ wait }) => wait(0.05) })
+  })
+})
+
+test('cancelling a page switch stops its subscription and releases both pages', async () => {
+  await withPage(async ({ options, context, page }) => {
+    const other = await context.newPage()
+    const controller = new AbortController()
+    const reason = new Error('cancel switch')
+    const original = other.screencast.start.bind(other.screencast)
+    other.screencast.start = async settings => {
+      await original(settings)
+      controller.abort(reason)
+    }
+    await assert.rejects(recordPage({ ...options, signal: controller.signal, flow: ({ switchPage }) => switchPage(other) }), error => error === reason)
+    other.screencast.start = original
+    for (const target of [other, page]) {
+      await recordPage({ ...options, page: target, flow: ({ wait }) => wait(0.05) })
+    }
+  })
+})
+
+test('scroll diagnostics distinguish moving source pictures from a stationary target', async () => {
+  await withPage(async ({ page, options }) => {
+    await page.setContent('<body style="height:2000px;background:repeating-linear-gradient(red, blue 19px)"><button style="margin-top:1000px">Result</button></body>')
+    const result = await recordPage({ ...options, captureDiagnostics: true, flow: async ({ scroll, wait }) => {
+      const target = page.getByRole('button')
+      await scroll(target, { duration: 0.6 })
+      await wait(0.1)
+      await scroll(target, { duration: 0.6 })
+    } })
+    const [moving, still] = result.captureStats.scrolls
+    assert.ok(moving.end - moving.start >= 0.6 && moving.changedFrames > 1 && moving.changedFps > 0)
+    assert.equal(still.changedFrames, 0)
+  })
+})

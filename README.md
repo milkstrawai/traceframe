@@ -61,6 +61,21 @@ The CLI prints one JSON summary on success. The CLI, `record()` and `recordPage(
 
 For capture quality, slower machines, GPU rendering and temporary storage, see [capture quality and performance](#capture-quality-and-performance).
 
+### Record a walkthrough in scenes
+
+Use a scene manifest to assemble matching takes into a chaptered MP4. The manifest gives each scene a stable ID and can add a title card, remove a marked wait, or hold the result for reading. A second run reuses completed takes. To replace just the checkout scene and review the rebuilt movie:
+
+```sh
+mkdir -p .traceframe
+traceframe scenes demo.json --retake checkout --progress > .traceframe/walkthrough.json.tmp && \
+  mv .traceframe/walkthrough.json.tmp .traceframe/walkthrough.json
+traceframe review .traceframe/walkthrough.json
+```
+
+`recordScenes({ manifest, output, retake, onProgress, signal })` and `reviewTake({ summary, signal })` provide the same operations in JavaScript. The review lists cues and timestamps for blank screens, silence and short reading holds. See the [scene manifest example](docs/recording-flows.md#assemble-scenes-and-retake-one-chapter).
+
+Pass `--progress` to `record` or `scenes` to see the current phase, elapsed capture time, scene ID during a batch, and encoded seconds during export on stderr. Standard output remains the JSON result. The recording and scene APIs accept a synchronous `onProgress(event)` callback. Before recording on a new machine, `traceframe prepare-voice` (`prepareVoice({ signal })` in JavaScript) downloads and loads the pinned voice model and exits.
+
 ### Keep run files and diagnose failures
 
 Use `--run-dir .traceframe/runs/name` (`runDirectory` in the API) to keep the raw capture (including a partial capture if the flow fails during recording) and the FFmpeg filter file. A narrated take also keeps its narration (`narration.wav`) and caption images (`caption-<n>.png`). An interrupted or failed capture can be incomplete; a retained file is not proof that recording finalized successfully. On a preparation or recording failure, Traceframe also tries to save a viewport screenshot as `failure.png`. Keep that directory out of Git, because captures and screenshots can contain private page data.
@@ -95,10 +110,14 @@ The default function receives a Playwright `page`, an `AbortSignal` named `signa
 | `move({ x, y }, { duration })` | Move the pointer to viewport coordinates. |
 | `hover(locator, { duration })` | Move the pointer to a locator. |
 | `click(locator, { duration, dwell })` | Move, pause, and click a locator. |
-| `scroll(locator, { block })` | Scroll a target into view without moving the pointer. |
+| `scroll(locator, { block, duration })` | Scroll a target into view over the requested seconds. |
+| `switchPage(page)` | Continue the same take in another tab or popup in the same context. |
+| `caption(text, { duration, position, avoid })` | Show a caption without speaking. |
 | `mark(name)` | Save a named timestamp in the recording summary. |
 | `wait(seconds)` | Pause for reading time. |
 | `say(text, options)` | Speak a line and caption it; see [voice-over](#add-a-voice-over). |
+
+Use `avoid: resultLocator` with `say()` or `caption()` to keep the result visible. Caption placement uses the result’s bounds at the start of the line.
 
 A move takes 0.5 seconds by default. A click pauses on the target for 0.25 seconds (`dwell`) before pressing, and waits for a disabled target to become enabled. `click` and `hover` leave the pointer in place if it is already inside the target's box.
 
@@ -126,7 +145,7 @@ A flow may contain at most 100 moves and 100 clicks, and each `duration`, `dwell
 
 ### What appears in the video
 
-Playwright typing and scrolling appear in the captured page. Direct `page.mouse`, `locator.click()`, and dragging calls bypass Traceframe's cursor trace and click pulses, so use its pointer helpers for visible interactions. Only the starting page is recorded; new tabs and popups do not appear in the video.
+Playwright typing and scrolling appear in the captured page. Direct `page.mouse`, `locator.click()`, and dragging calls bypass Traceframe's cursor trace and click pulses, so use its pointer helpers for visible interactions. Recording starts on the supplied page. Await `switchPage(popup)` to follow another tab in the same context.
 
 ### Have an agent create the flow
 
@@ -176,6 +195,7 @@ export default async function ({ page, click, say }) {
 | `during` | A function to run while the line is spoken, such as `() => click(open)`. Pass it as the second argument or as `{ during }`. `say()` returns when both are done, and rejects as soon as it fails; a line still being spoken is then left out. Lines are spoken one at a time, so a `say()` inside it is spoken after this line. |
 | `click`, `on` | Click a locator as the line says `on`: the first match of that word or words, ignoring case. `duration` and `dwell` work as for `click()`. |
 | `captionText` | Display different text while speaking the original line, for example `say('sixty-three cents', { captionText: '$0.63' })`. Word-synced clicks still match the spoken text. |
+| `avoid` | A visible result locator whose bounds the caption should keep clear when the line begins. An explicit caption position takes precedence. |
 | `caption` | `'top'` or `'bottom'`, to fix where this line's caption goes. |
 
 Phonon gives no word timings, so Traceframe estimates where the word starts (within about 0.15 seconds in tests) and presses as it is said. If the pointer needs longer to reach the target than the line takes to reach the word, the line starts that much later.
@@ -247,7 +267,7 @@ For 2× frames, launch the caller's browser with `chromium.launch({ args: ['--fo
 
 If the page uses DOM fullscreen, such as a video player's fullscreen button, Chromium's default headless shell sizes it from the browser window, 800 × 600 pixels unless set. Launch that browser with the recording's pixel size too, for example `--window-size=3024,1964` for a 1512 × 982 viewport at scale 2. Browsers launched by `record` and the CLI already use the recording size.
 
-Keep the viewport, zoom and visual scale fixed and the page open until `recordPage` settles. Page geometry is checked at startup. During the take, a frame whose size differs from the first stops recording with `CAPTURE_SIZE_CHANGED`. Only that page is recorded; a tab closed during a take may lose its capture. Use the page exclusively for recording: concurrent screencasts, context `recordVideo` and tracing with screenshots can change frame dimensions or supply stale frames. A size check cannot detect every conflict. Overlapping `recordPage` calls on the same page reject with `PAGE_RECORDING_ACTIVE`.
+Keep the viewport, zoom and visual scale fixed and the page open until `recordPage` settles. Page geometry is checked at startup. During the take, a frame whose size differs from the first stops recording with `CAPTURE_SIZE_CHANGED`. Capture follows the active recording page. To record another tab and return, await [switchPage()](docs/recording-flows.md#recording-a-popup). Use the page exclusively for recording: concurrent screencasts, context `recordVideo` and tracing with screenshots can change frame dimensions or supply stale frames. A size check cannot detect every conflict. Overlapping `recordPage` calls on the same page reject with `PAGE_RECORDING_ACTIVE`.
 
 Await each asynchronous helper. The `mark()` helper is synchronous. Helpers observe cancellation before further pointer or scroll actions, and release a mouse button that was already pressed; an already-issued action may still complete. Arbitrary callback code must cooperate with `signal`, including passing it to supported Playwright operations. A flow timeout does not forcibly terminate that code. Sequential takes are supported after a successful screencast stop, including ordinary flow failures and cooperative cancellation. Startup or stop failures may need a new page or context; Traceframe leaves that recovery to the caller and does not stop a pre-existing caller screencast.
 
@@ -311,9 +331,11 @@ The cursor and click pulses are always drawn at the full frame rate. Chromium ma
 
 On a slower machine, smaller dimensions help most, so choose them explicitly if that tradeoff suits your recording: `--scale 1` leaves Chromium a quarter of the pixels to capture. In full-screen 4K60 video tests on a 2017 4-core laptop with GPU rendering, it saved about 60 distinct pictures per second, against 24–30 at scale 2. A lower encoded FPS shortens export but does not reduce capture work, and on a machine that cannot keep up, 60 FPS saves more distinct pictures than 30. Traceframe preserves your requested resolution and quality.
 
+Use `--crf 18`, `--encoder-preset fast` and `--encoder-threads 0` to control the x264 export (API options `crf`, `encoderPreset`, `encoderThreads`). These are the defaults. Lower CRF gives higher quality and larger files. A slower preset spends more CPU time on compression. A positive thread count limits the video encoder's threads. Chromium capture quality is controlled separately.
+
 `--capture-quality <1–100>` (`captureQuality` in either API) controls the JPEG frames exported by Chromium; the default is 85. In 3024 × 1964 tests with software rendering, 85 made captured frames about a third smaller than 95, with slightly lower CPU use and no visible difference in the exported MP4, and quality did not change how many frames Chromium captured. In [GPU rendering](#gpu-rendering) tests on machines whose CPU was the limit, 85 worked best: higher quality captured fewer pictures, and lower quality stalled video playback. Otherwise, use 95 for maximum detail, or a lower setting such as 75 for smaller temporary captures with softer fine detail. This is separate from the final MP4 encoder. Check representative moving content and text at the intended resolution before choosing a non-default value.
 
-Use `--capture-diagnostics` (`captureDiagnostics: true` with `record` or `recordPage`) to include `captureStats` in the result. It reports received frames, their timestamp span and rate, the largest forward timestamp jumps and delivery gaps, and out-of-order timestamps. `lateFrames` counts frames older than the first received frame or the last written frame; `overflowFrames` counts frames dropped at the 64 MiB capture-buffer limit, and `maxBufferedBytes` reports its peak use. `writeWaitMs` and `maxWriteWaitMs` measure total and maximum time waiting for frame-write callbacks, including the final static frame; they do not measure durable disk writes. Slow writes can delay frame acknowledgments and reduce what Chromium sends, even when the writer drop counters stay at zero. These measurements describe frames delivered by Chromium. They do not count distinct pictures or prove smoothness; a static page legitimately delivers few frames, and a 30 FPS video cannot supply 60 distinct source frames per second.
+Use `--capture-diagnostics` (`captureDiagnostics: true` with `record` or `recordPage`) to include `captureStats` in the result. It reports received frames, their timestamp span and rate, the largest forward timestamp jumps and delivery gaps, and out-of-order timestamps. `lateFrames` counts frames older than the first received frame or the last written frame; `overflowFrames` counts frames dropped at the 64 MiB capture-buffer limit, and `maxBufferedBytes` reports its peak use. `writeWaitMs` and `maxWriteWaitMs` measure total and maximum time waiting for frame-write callbacks, including the final static frame; they do not measure durable disk writes. Slow writes can delay frame acknowledgments and reduce what Chromium sends, even when the writer drop counters stay at zero. For each explicit `scroll()`, `captureStats.scrolls` gives its start and end in seconds, the number of saved Chromium JPEGs that differ from the preceding picture (`changedFrames`), and that count per second of the helper's wall time (`changedFps`). This measures changes anywhere in the viewport, including unrelated animations. A stationary page can have zero changes, and export may repeat source pictures to reach its configured FPS.
 
 When measuring performance, use an otherwise idle machine, keep the browser version, source codec, viewport and device scale fixed, and compare recorded image updates and audio timing as well as file metadata. Start performance comparisons with the Chromium build bundled with Playwright. A custom `--browser` executable can have different screencast performance even when recording succeeds.
 

@@ -6,8 +6,10 @@ import { parseArgs } from 'node:util'
 import { DEFAULTS, PRESETS } from './config.mjs'
 import { LIMITS } from './flow.mjs'
 import { formatFailure } from './diagnostics.mjs'
+import { reviewTake } from './review.mjs'
+import { recordScenes } from './scenes.mjs'
 import { record } from './record.mjs'
-import { PHONON_VERSION } from './voice.mjs'
+import { PHONON_VERSION, prepareVoice } from './voice.mjs'
 
 const { version: VERSION } = createRequire(import.meta.url)('../package.json')
 const SIGNAL_EXIT_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 }
@@ -26,6 +28,10 @@ const OPTIONS = {
   'viewport-height': { key: 'viewportHeight', type: Number, value: '<pixels>', help: 'CSS viewport height' },
   scale: { key: 'scale', type: Number, value: '<1|2>', help: 'Device scale factor; the video is the viewport times this' },
   fps: { key: 'fps', type: Number, value: '<30|60>', help: 'Encoded frame rate' },
+  progress: { key: 'progress', type: Boolean, help: 'Report recording and export progress on stderr' },
+  crf: { key: 'crf', type: Number, value: '<0–51>', help: 'x264 export quality (default: 18; lower is higher quality)' },
+  'encoder-preset': { key: 'encoderPreset', value: '<name>', help: 'x264 encoding speed (default: fast)' },
+  'encoder-threads': { key: 'encoderThreads', type: Number, value: '<count>', help: 'x264 encoder threads (0 selects automatically)' },
   'capture-quality': { key: 'captureQuality', type: Number, value: '<1–100>', help: `JPEG frame quality (default: ${DEFAULTS.captureQuality}); higher keeps more detail` },
   'capture-diagnostics': { key: 'captureDiagnostics', type: Boolean, help: 'Include frame delivery cadence and gaps in the JSON summary' },
   'post-roll': { key: 'postRoll', type: Number, value: '<seconds>', help: `Tail after the flow (default: ${DEFAULTS.postRoll})` },
@@ -46,6 +52,9 @@ Record a scripted Chromium flow and render a smooth cursor and click pulse.
 
 Usage:
   traceframe record --url <url> --flow <flow.mjs> [--out <video.mp4>] [options]
+  traceframe prepare-voice
+  traceframe review <summary.json>
+  traceframe scenes <manifest.json> [--out <video.mp4>] [--retake <scene-id> ...] [--progress]
 
 Options:
 ${OPTION_HELP.join('\n')}
@@ -53,7 +62,8 @@ ${OPTION_HELP.join('\n')}
 The flow module must export a default function. It may also export
 ready({ page, signal }) to establish state before capture and initialPointer
 { x, y } to set where the cursor starts.
-The flow helpers are move(), hover(), click(), scroll(), mark(), wait(), and say().
+The flow helpers are move(), hover(), click(), scroll(), switchPage(), mark(),
+wait(), caption(), and say().
 Export voice = true to speak and caption each say() line. Voice needs
 phonon-tts beside Traceframe, not in your project: run
 \`npx -p traceframe -p phonon-tts@${PHONON_VERSION} traceframe record ...\`, or
@@ -91,10 +101,31 @@ function describePreset(name) {
 }
 
 async function main() {
-  const parsed = parseCommand(process.argv.slice(2))
+  const args = process.argv.slice(2)
+  if (args.includes('--help') || args.includes('-h')) return process.stdout.write(HELP)
+  if (args[0] === 'prepare-voice') {
+    if (args.length !== 1) throw new Error('Usage: traceframe prepare-voice')
+    const result = await prepareVoice({ signal: interruption.signal })
+    return process.stdout.write(JSON.stringify(result) + '\n')
+  }
+  if (args[0] === 'review') {
+    if (args.length !== 2) throw new Error('Expected a recording summary path.')
+    const report = await reviewTake({ summary: args[1], signal: interruption.signal })
+    if (report.findings.some(finding => finding.kind === 'decode-error' || finding.kind === 'media-mismatch')) process.exitCode = 1
+    return process.stdout.write(JSON.stringify(report) + '\n')
+  }
+  if (args[0] === 'scenes') {
+    const { values, positionals } = parseArgs({ args: args.slice(1), allowPositionals: true, options: {
+      progress: { type: 'boolean' }, out: { type: 'string' }, retake: { type: 'string', multiple: true },
+    } })
+    if (positionals.length !== 1) throw new Error('Expected a scene manifest path.')
+    const result = await recordScenes({ manifest: positionals[0], output: values.out, retake: values.retake, onProgress: values.progress ? showProgress : undefined, signal: interruption.signal })
+    return process.stdout.write(JSON.stringify(result) + '\n')
+  }
+  const parsed = parseCommand(args)
   if (parsed.help) return process.stdout.write(HELP)
   if (parsed.version) return process.stdout.write(`${VERSION}\n`)
-  const summary = await record({ ...parsed.options, signal: interruption.signal })
+  const summary = await record({ ...parsed.options, onProgress: parsed.options.progress ? showProgress : undefined, signal: interruption.signal })
   process.stdout.write(`${JSON.stringify(summary)}\n`)
 }
 
@@ -123,4 +154,10 @@ function parseCommand(args) {
     delete options.audioOffset
   }
   return { options }
+}
+
+function showProgress({ phase, scene, seconds, duration }) {
+  const elapsed = seconds === undefined ? '' : ' ' + seconds.toFixed(1) + 's'
+  const total = duration === undefined ? '' : ' / ' + duration.toFixed(1) + 's'
+  process.stderr.write('traceframe: ' + (scene ? scene + ' ' : '') + phase + elapsed + total + '\n')
 }

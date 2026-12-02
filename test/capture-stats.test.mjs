@@ -36,3 +36,18 @@ test('the timestamp span includes an older frame delivered after the first frame
   assert.equal(stats.summary().receivedFps, 50)
   assert.equal(stats.summary().outOfOrderFrames, 1)
 })
+
+test('scroll counts compare consecutive source JPEGs on the capture clock', (t) => {
+  const stats = createCaptureStats()
+  const clock = t.mock.method(Date, 'now', () => 1200)
+  const finish = stats.beginScroll(1000)
+  clock.mock.mockImplementation(() => 1600)
+  finish()
+  let previous
+  for (const [timestamp, picture] of [[1190, 1], [1220, 1], [1300, 2], [1320, 2], [1450, 1], [1600, 3]]) {
+    const frame = { timestamp, data: Buffer.from([picture]) }
+    stats.observePicture(frame, previous)
+    previous = frame
+  }
+  assert.deepEqual(stats.summary().scrolls, [{ start: 0.2, end: 0.6, changedFrames: 2, changedFps: 5 }])
+})

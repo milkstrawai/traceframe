@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
 import { easeOutCubicExpression } from './easing.mjs'
-import { verifyVideo, runCommand } from './ffmpeg.mjs'
+import { verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -53,13 +53,16 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
   args.push(
     '-t', String(number(outputDuration)),
     '-r', String(fps),
-    '-c:v', 'libx264', '-preset', 'fast', '-crf', '18',
+    ...x264Args(config),
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-g', String(fps * 2),
     '-movflags', '+faststart', outputTemp,
   )
   try {
-    await runCommand('ffmpeg', args, { signal })
+    await runEncoder(args, {
+      signal, duration: outputDuration,
+      onProgress: config.onProgress && (seconds => config.onProgress({ phase: 'export', seconds, duration: outputDuration })),
+    })
     const duration = await verifyVideo(outputTemp, config.video, Boolean(audio || narration), signal)
     if (!(Math.abs(duration - outputDuration) <= 1.5 / fps)) {
       throw new TraceframeError(`The rendered video is ${duration.toFixed(2)} seconds long, but the recording is ${outputDuration.toFixed(2)} seconds.`, { code: 'OUTPUT_MISMATCH' })

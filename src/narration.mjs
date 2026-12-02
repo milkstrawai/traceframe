@@ -1,9 +1,7 @@
-import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { captionY } from './captions.mjs'
+import { captionSubject, renderLabels } from './captions.mjs'
 import { runFiles } from './config.mjs'
-import { raceAbort } from './deadline.mjs'
 import { TraceframeError } from './errors.mjs'
 import { runCommand } from './ffmpeg.mjs'
 import { DWELL_SECONDS, MOVE_SECONDS, secondsSince } from './flow.mjs'
@@ -20,13 +18,13 @@ export function createNarration({ rate, speak, drawCaptions }) {
 
   // The flow's say() helper. `click(locator, options, line)` is the flow's click: it waits for `line.beforePress`
   // before it presses, does not press once `line.signal` aborts, and returns when it pressed.
-  function narrator({ clock, signal: flowSignal, click }) {
+  function narrator({ clock, signal: flowSignal, click, captions = true, checkPage }) {
     // Lines are spoken one at a time: each waits for the speech before it to end and its audio to be made, even when
     // a say() is not awaited or an earlier one failed.
     let turn = Promise.resolve()
 
     // Starts a line's speech and its action together.
-    function startLine(text, { during, target, on, index, duration, dwell, caption, captionText }) {
+    function startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid }) {
       flowSignal?.throwIfAborted()
       const calledAt = secondsSince(clock)
       const audio = speak(text)
@@ -34,7 +32,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const stop = new AbortController()
       const signal = flowSignal ? AbortSignal.any([flowSignal, stop.signal]) : stop.signal
       const sleepUntil = (seconds, options) => delay(Math.max(0, seconds - secondsSince(clock)) * 1000, undefined, { signal, ...options })
-      const line = { text, caption, captionText }
+      const line = { text, caption, captionText, avoid }
       const action = Promise.resolve().then(during).finally(() => {
         if (typeof during === 'function') line.actionEndedAt = secondsSince(clock)
       })
@@ -73,7 +71,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     }
 
     return async function say(text, options = {}) {
-      const { during, click: target, on, duration, dwell, caption, captionText } = typeof options === 'function' ? { during: options } : options
+      const { during, click: target, on, duration, dwell, caption, captionText, avoid } = typeof options === 'function' ? { during: options } : options
       if (typeof text !== 'string' || !text.trim()) throw new TraceframeError('say() needs the text to speak.', { code: 'INVALID_FLOW' })
       if ((target === undefined) !== (on === undefined)) throw new TraceframeError('say() needs both click and on to click as a word is said.', { code: 'INVALID_FLOW' })
       const index = on === undefined ? undefined : wordIndex(text, on)
@@ -82,7 +80,10 @@ export function createNarration({ rate, speak, drawCaptions }) {
       if (captionText !== undefined && (typeof captionText !== 'string' || !captionText.trim())) {
         throw new TraceframeError('say() captionText must be a non-empty string.', { code: 'INVALID_FLOW' })
       }
-      const line = turn.then(() => startLine(text, { during, target, on, index, duration, dwell, caption, captionText }))
+      const line = turn.then(async () => {
+        const box = captions && !caption ? await captionSubject(avoid, flowSignal, checkPage) : undefined
+        return startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: box })
+      })
       turn = line.then(({ speech, audio }) => Promise.allSettled([speech, audio])).catch(() => {})
       const { speech, action } = await line
       await Promise.all([speech, action])
@@ -108,18 +109,9 @@ export function createNarration({ rate, speak, drawCaptions }) {
     await runCommand('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', String(rate), '-ac', '1', '-i', 'pipe:0', '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', audio.path], { signal, input: new Uint8Array(track.buffer) })
     if (!captions) return { audio }
 
-    const paths = lines.map((_, index) => join(directory, `caption-${index}.png`))
-    const drawing = drawCaptions({ texts: lines.map((line) => line.captionText ?? line.text), viewport, scale, paths })
-    const drawn = await (signal ? raceAbort(drawing, signal) : drawing)
-    return {
-      audio,
-      captions: lines.map((line, index) => {
-        const { box, image } = drawn[index]
-        const { start, end } = spoken[index]
-        const y = captionY({ start, end, box, position: line.caption }, trace, viewport)
-        return { path: paths[index], start, end, x: Math.round(image.x * scale), y: Math.round((image.y + y - box.y) * scale) }
-      }),
-    }
+    const labels = spoken.map((line, i) => ({ ...line, position: lines[i].caption, avoid: lines[i].avoid }))
+    const overlays = await renderLabels({ labels, draw: drawCaptions, directory, prefix: 'caption', viewport, scale, trace, signal })
+    return { audio, captions: overlays }
   }
 
   return { narrator, finish, lines }

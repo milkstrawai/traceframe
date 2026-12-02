@@ -1,6 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
+import { captionSubject } from './captions.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
 
@@ -14,6 +15,7 @@ export const DWELL_SECONDS = 0.25
 // People hold a mouse button for about 100 ms, long enough for press styles such as :active to show.
 const PRESS_HOLD_MS = 100
 const MOVE_SAMPLE_MS = 1000 / 30
+const pendingTimedScrolls = new WeakMap()
 
 export async function loadFlow(path, viewport) {
   let module
@@ -55,7 +57,7 @@ export function secondsSince(clock) {
 }
 
 // With `narration` (narration.mjs), the helpers include say().
-export function createFlowApi({ page, trace, clock, viewport, signal, narration }) {
+export function createFlowApi({ page, trace, clock, viewport, signal, narration, captions, switchTo, stats }) {
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
@@ -80,7 +82,13 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
     pointer = to
   }
 
+  function checkPage(locator) {
+    if (switchTo && locator?.page && locator.page() !== page) {
+      throw new TraceframeError('This locator belongs to another page. Await switchPage() before using it.', { code: 'INVALID_FLOW' })
+    }
+  }
   const moveTo = async (locator, duration, name, handles) => {
+    checkPage(locator)
     const seconds = durationSeconds(duration ?? MOVE_SECONDS, `${name} duration`)
     const target = await findTarget(locator, signal, handles)
     const at = secondsSince(clock)
@@ -109,16 +117,25 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
   const press = withHandles(async (handles, locator, options = {}, line = {}) => {
     assertBelowLimit(trace.clicks, LIMITS.maxClicks, 'click')
     const dwell = durationSeconds(options.dwell ?? DWELL_SECONDS, 'click dwell', { allowZero: true })
-    const point = await moveTo(locator, options.duration, 'click', handles)
-    await sleep(dwell * 1000)
-    await line.beforePress?.()
-    // Hold on to this element: a control may rename or hide itself once it is pressed.
-    const element = await locator.elementHandle({ signal })
-    handles.push(element)
-    await element.waitForElementState('enabled', { signal }).catch((error) => {
-      throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
+    async function preparePress() {
+      const point = await moveTo(locator, options.duration, 'click', handles)
+      await sleep(dwell * 1000)
+      await line.beforePress?.()
+      // Hold on to this element: a control may rename or hide itself once it is pressed.
+      const element = await locator.elementHandle({ signal })
+      handles.push(element)
+      await element.waitForElementState('enabled', { signal }).catch((error) => {
+        throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
+      })
+      await assertReceivesPointer(element, locator, point, handles)
+      return { point, element }
+    }
+    const { point, element } = await preparePress().catch(error => {
+      signal?.throwIfAborted()
+      line.signal?.throwIfAborted()
+      if (error.code !== 'FLOW_TARGET_MOVED') throw error
+      return preparePress()
     })
-    await assertReceivesPointer(element, locator, point, handles)
     const at = secondsSince(clock)
     signal?.throwIfAborted()
     line.signal?.throwIfAborted()
@@ -139,6 +156,11 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
   })
 
   return {
+    async switchPage(next) {
+      page = await switchTo(next, pointer, signal)
+      trace.targets.push({ at: secondsSince(clock) })
+      return page
+    },
     hover: withHandles(async (handles, locator, options = {}) => {
       await moveTo(locator, options.duration, 'hover', handles)
     }),
@@ -152,12 +174,46 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
       trace.targets.push({ at: secondsSince(clock) })
       await movePointer(point, durationSeconds(options.duration ?? MOVE_SECONDS, 'move duration'))
     },
-    scroll: withHandles(async (handles, locator, { block = 'center' } = {}) => {
+    scroll: withHandles(async (handles, locator, { block = 'center', duration } = {}) => {
+      checkPage(locator)
       if (!['start', 'center', 'end'].includes(block)) throw new TraceframeError('scroll() block must be start, center or end.', { code: 'INVALID_FLOW' })
-      trace.targets.push({ at: secondsSince(clock) })
-      const { shown } = await alignScrollTarget(locator, signal, handles, block)
-      if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+      if (duration === undefined) return perform()
+      durationSeconds(duration, 'scroll duration', { allowZero: true })
+      const targetPage = page
+      const previous = pendingTimedScrolls.get(targetPage)
+      const pending = previous ? previous.then(perform, perform) : perform()
+      pendingTimedScrolls.set(targetPage, pending)
+      try {
+        await pending
+      } finally {
+        if (pendingTimedScrolls.get(targetPage) === pending) pendingTimedScrolls.delete(targetPage)
+      }
+
+      async function perform() {
+        signal?.throwIfAborted()
+        checkPage(locator)
+        trace.targets.push({ at: secondsSince(clock) })
+        const finish = stats?.beginScroll(clock)
+        try {
+          const { shown } = await alignScrollTarget(locator, signal, handles, block, duration)
+          if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+        } finally {
+          finish?.()
+        }
+      }
     }),
+    async caption(text, { duration = 2, position, avoid } = {}) {
+      if (typeof text !== 'string' || !text.trim() || ![undefined, 'top', 'bottom'].includes(position)) {
+        throw new TraceframeError('caption() needs text and an optional top or bottom position.', { code: 'INVALID_FLOW' })
+      }
+      const seconds = durationSeconds(duration, 'caption duration')
+      const box = position ? undefined : await captionSubject(avoid, signal, checkPage)
+      signal?.throwIfAborted()
+      const start = Math.max(0, secondsSince(clock))
+      trace.labels ??= []
+      trace.labels.push({ text, start, end: start + seconds, position, avoid: box })
+      await sleep(seconds * 1000)
+    },
     mark(name) {
       // A listener on a caller-owned page can outlive the flow, even after a failed take.
       if (trace.end !== undefined || signal?.aborted) return
@@ -167,7 +223,7 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration 
     async wait(seconds) {
       await sleep(durationSeconds(seconds, 'wait', { allowZero: true }) * 1000)
     },
-    say: narration?.narrator({ clock, signal, click: press }) ?? (async () => {
+    say: narration?.narrator({ clock, signal, click: press, captions, checkPage }) ?? (async () => {
       throw new TraceframeError('say() needs voice: export voice = true from the flow file, or pass voice: true to recordPage.', { code: 'INVALID_FLOW' })
     }),
   }
@@ -251,7 +307,7 @@ async function reveal(element, locator, signal, handles) {
   return first.visible ? first : scrollAndObserve(first.element, locator, signal, handles, 'center')
 }
 
-async function alignScrollTarget(locator, signal, handles, block) {
+async function alignScrollTarget(locator, signal, handles, block, duration) {
   let corrections = 0
   for (let attempt = 0; attempt < 2 && corrections < 3; attempt++) {
     let element, frame
@@ -261,7 +317,7 @@ async function alignScrollTarget(locator, signal, handles, block) {
       element = found.element
       frame = await element.ownerFrame()
       if (!frame) continue
-      let target = await scrollIntoView(element, locator, signal, handles, block)
+      let target = await scrollIntoView(element, locator, signal, handles, block, attempt === 0 ? duration : undefined)
       while (corrections < 3) {
         const scrolled = target.element
         target = await scrollIntoView(scrolled, locator, signal, handles, block)
@@ -402,14 +458,73 @@ async function checkAlignment(locator, scrolled, { element, frameElements }, blo
 }
 
 // Playwright owns the polling deadline and cancellation even if Chromium stops painting a hidden iframe.
-async function waitInFrame(frame, condition, arg, signal) {
-  const result = await frame.waitForFunction(condition, arg, { signal })
+async function waitInFrame(frame, condition, arg, signal, timeout) {
+  const result = await frame.waitForFunction(condition, arg, { signal, timeout })
   await result.dispose()
+}
+
+// Ask Chromium for the destination so nested panels, writing modes, scroll padding and
+// scroll margins use the same alignment as the native helper. Restore before the next paint.
+function prepareScroll(node, { block, duration }) {
+  const elements = new Set()
+  for (let target = node; target; target = target.ownerDocument.defaultView.frameElement) {
+    for (const axis of ['block', 'inline']) {
+      let subject = target
+      for (;;) {
+        const port = new ViewTimeline({ subject, axis }).source
+        if (!port || port === subject) break
+        elements.add(port)
+        subject = port
+      }
+    }
+    if (target.ownerDocument.scrollingElement) elements.add(target.ownerDocument.scrollingElement)
+  }
+  const ports = Array.from(elements, el => ({ el, x: el.scrollLeft, y: el.scrollTop }))
+  // Keep styles on the owning document so an iframe replacement cannot lose its parent's settings.
+  const key = Symbol.for('traceframe.scrollSnap')
+  node.scrollIntoView({ behavior: 'instant', block })
+  const moving = ports.filter(port => {
+    port.dx = port.el.scrollLeft - port.x
+    port.dy = port.el.scrollTop - port.y
+    return port.dx || port.dy
+  })
+  for (const { el } of moving) {
+    if (getComputedStyle(el).scrollSnapType === 'none') continue
+    const states = el.ownerDocument[key] ??= []
+    states.push({ el, value: el.style.getPropertyValue('scroll-snap-type'), priority: el.style.getPropertyPriority('scroll-snap-type') })
+    el.style.setProperty('scroll-snap-type', 'none', 'important')
+  }
+  function seek(fraction) {
+    for (const { el, x, y, dx, dy } of moving) {
+      el.scrollTo({ left: x + dx * fraction, top: y + dy * fraction, behavior: 'instant' })
+    }
+  }
+  seek(0)
+  let start
+  return {
+    samples: 0,
+    step() {
+      if (!moving.length || !node.isConnected) return true
+      const now = performance.now()
+      start ??= now
+      const t = Math.min(1, (now - start) / (duration * 1000))
+      seek(t * t * (3 - 2 * t))
+      return t === 1
+    },
+  }
+}
+
+function restoreScrollSnap() {
+  const key = Symbol.for('traceframe.scrollSnap')
+  const states = document[key]
+  if (!states) return
+  for (const { el, value, priority } of states) el.style.setProperty('scroll-snap-type', value, priority)
+  delete document[key]
 }
 
 // Awaiting the scroll waits for a scrolling panel. Chromium resolves a page scroll before it stops, and a sticky target
 // or iframe can stay put while its page scrolls, so also wait for every enclosing page to stop.
-async function scrollIntoView(element, locator, signal, handles, block) {
+async function scrollIntoView(element, locator, signal, handles, block, duration) {
   signal?.throwIfAborted()
   try {
     const frameElements = []
@@ -417,12 +532,25 @@ async function scrollIntoView(element, locator, signal, handles, block) {
     if (!frame) throw new TraceframeError(`Could not find the frame for ${locator}.`, { code: 'FLOW_TARGET_MISSING' })
     // An object handle stays in this document if the iframe navigates while the native scroll is pending.
     signal?.throwIfAborted()
-    const pending = await element.evaluateHandle((node, block) => ({
-      scrolling: node.scrollIntoView({ behavior: 'smooth', block }),
-      samples: 0,
-    }), block)
-    handles.push(pending)
-    await waitInFrame(frame, state => state.scrolling ?? true, pending, signal)
+    let pending
+    if (duration > 0) {
+      const owners = []
+      for (let owner = frame; owner; owner = owner.parentFrame()) owners.push(owner)
+      try {
+        pending = await element.evaluateHandle(prepareScroll, { block, duration })
+        handles.push(pending)
+        await waitInFrame(frame, state => state.step(), pending, signal, Math.ceil(duration * 1000) + 5000)
+      } finally {
+        // A replacement iframe can disappear while its parent's panel survives.
+        await Promise.all(owners.map(owner => owner.evaluate(restoreScrollSnap).catch(() => {})))
+      }
+    } else {
+      pending = await element.evaluateHandle((node, { block, behavior }) => ({
+        scrolling: node.scrollIntoView({ behavior, block }), samples: 0,
+      }), { block, behavior: duration === 0 ? 'instant' : 'smooth' })
+      handles.push(pending)
+      await waitInFrame(frame, state => state.scrolling ?? true, pending, signal)
+    }
     while (frame) {
       await waitInFrame(frame, state => {
         const position = `${scrollX},${scrollY}`

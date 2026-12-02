@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { filterComplexFileOption, parseFfmpegMajor, probeAudio, runCommand, verifyVideo } from '../src/ffmpeg.mjs'
+import { runEncoder, filterComplexFileOption, parseFfmpegMajor, probeAudio, runCommand, verifyVideo } from '../src/ffmpeg.mjs'
 
 const banner = (version, libavutil) => `ffmpeg version ${version} Copyright (c) 2000-2025 the FFmpeg developers\nbuilt with gcc 14\nlibavutil      ${libavutil} / ${libavutil}\n`
 
@@ -106,4 +106,19 @@ test('Windows cancellation stops a launcher and its child before rejecting', { s
     if (childPid) { try { process.kill(childPid, 'SIGKILL') } catch {} }
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('export progress reaches the planned duration only on success', async () => {
+  const progress = []
+  const onProgress = seconds => progress.push(seconds)
+  await runEncoder(['-v', 'error', '-f', 'lavfi', '-i', 'color=s=32x32:r=30:d=1', '-c:v', 'libx264', '-f', 'null', '-'],
+    { duration: 1, onProgress })
+  assert.equal(progress[0], 0)
+  assert.equal(progress.at(-1), 1)
+  progress.length = 0
+  await assert.rejects(runEncoder(['-invalid-traceframe-option'], { duration: 1, onProgress }))
+  assert.ok(!progress.includes(1))
+  progress.length = 0
+  await assert.rejects(runEncoder([], { duration: 1, onProgress, signal: AbortSignal.abort() }))
+  assert.deepEqual(progress, [])
 })

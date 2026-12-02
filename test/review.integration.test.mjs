@@ -1,0 +1,71 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+
+import { reviewTake } from '../src/index.mjs'
+import { runCommand } from '../src/ffmpeg.mjs'
+
+test('whole-take review identifies blank video, silence, a short hold and damaged media', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-review-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const output = join(dir, 'sample.mp4')
+  const summary = join(dir, 'summary.json')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i',
+    'color=black:s=160x120:d=1[b];color=white:s=160x120:d=4[w];[b][w]concat=n=2:v=1:a=0',
+    '-f', 'lavfi', '-i', 'anullsrc', '-t', '5', '-c:v', 'libx264', '-c:a', 'aac', output])
+  await writeFile(summary, JSON.stringify({
+    output, duration: 5, marks: [{ name: 'done', at: 4.8 }],
+    lines: [{ text: 'Go', start: 1, end: 2, click: { word: 'Go', at: 1.2 } }],
+  }))
+  const report = await reviewTake({ summary })
+  assert.deepEqual(report.cues.map(cue => cue.kind), ['line', 'click', 'mark'])
+  assert.deepEqual(report.findings.map(finding => finding.kind).sort(), ['black-screen', 'short-hold', 'silence', 'white-screen'])
+  const blank = report.findings.filter(finding => finding.kind.endsWith('-screen'))
+  assert.deepEqual(blank.map(({ kind, at }) => [kind, at]), [['black-screen', 0], ['white-screen', 1]])
+  await writeFile(summary, JSON.stringify({ output, duration: 5,
+    chapters: [{ id: 'first', start: 0, end: 1 }, { id: 'next', start: 1, end: 5 }],
+    marks: [{ name: 'complete', at: 1, scene: 'first' }] }))
+  const { findings } = await reviewTake({ summary })
+  assert.deepEqual(findings.filter(item => item.kind === 'short-hold').map(item => item.scene), ['first'])
+  await writeFile(output, 'damaged')
+  assert.ok((await reviewTake({ summary })).findings.some(finding => finding.kind === 'decode-error'))
+})
+
+test('review rejects stale timing and promised audio, and accepts matching silent media', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-review-media-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const output = join(dir, 'silent.mp4'), summary = join(dir, 'take.json')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=96x64:r=30:d=1', '-c:v', 'libx264', output])
+  const take = { output, duration: 1, fps: 30 }
+  for (const [change, message] of [[{ duration: 8, marks: [{ at: 5, name: 'late' }] }, /duration/], [{ audio: true }, /audio/]]) {
+    await writeFile(summary, JSON.stringify({ ...take, ...change }))
+    const report = await reviewTake({ summary })
+    assert.equal(report.duration, 1)
+    assert.deepEqual(report.cues, [])
+    assert.equal(report.findings[0].kind, 'media-mismatch')
+    assert.match(report.findings[0].message, message)
+  }
+  const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
+  await assert.rejects(promisify(execFile)(process.execPath, [cli, 'review', summary]), error =>
+    error.code === 1 && JSON.parse(error.stdout).findings[0].kind === 'media-mismatch')
+  await writeFile(summary, JSON.stringify({ output, duration: 1.001 }))
+  assert.deepEqual((await reviewTake({ summary })).findings, [])
+})
+
+test('a visible final caption gives reading time, and a later mark starts its own hold', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-review-hold-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const output = join(dir, 'held.mp4'), summary = join(dir, 'take.json')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=96x64:r=30:d=8', '-c:v', 'libx264', output])
+  const take = { output, duration: 8, captions: [{ text: 'Saved', start: 4.5, end: 8 }] }
+  await writeFile(summary, JSON.stringify(take))
+  assert.deepEqual((await reviewTake({ summary })).findings, [])
+  await writeFile(summary, JSON.stringify({ ...take, lines: [{ text: 'Done', start: 7 }],
+    marks: [{ name: 'ready', at: 7.5 }] }))
+  assert.deepEqual((await reviewTake({ summary })).findings, [{ kind: 'short-hold', at: 7.5, end: 8 }])
+})

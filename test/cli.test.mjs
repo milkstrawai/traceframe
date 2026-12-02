@@ -29,6 +29,9 @@ Record a scripted Chromium flow and render a smooth cursor and click pulse.
 
 Usage:
   traceframe record --url <url> --flow <flow.mjs> [--out <video.mp4>] [options]
+  traceframe prepare-voice
+  traceframe review <summary.json>
+  traceframe scenes <manifest.json> [--out <video.mp4>] [--retake <scene-id> ...] [--progress]
 
 Options:
   --out <path>                 Output MP4 (default: traceframe.mp4)
@@ -43,6 +46,10 @@ Options:
   --viewport-height <pixels>   CSS viewport height
   --scale <1|2>                Device scale factor; the video is the viewport times this
   --fps <30|60>                Encoded frame rate
+  --progress                   Report recording and export progress on stderr
+  --crf <0–51>                 x264 export quality (default: 18; lower is higher quality)
+  --encoder-preset <name>      x264 encoding speed (default: fast)
+  --encoder-threads <count>    x264 encoder threads (0 selects automatically)
   --capture-quality <1–100>    JPEG frame quality (default: 85); higher keeps more detail
   --capture-diagnostics        Include frame delivery cadence and gaps in the JSON summary
   --post-roll <seconds>        Tail after the flow (default: 0.3)
@@ -57,7 +64,8 @@ Options:
 The flow module must export a default function. It may also export
 ready({ page, signal }) to establish state before capture and initialPointer
 { x, y } to set where the cursor starts.
-The flow helpers are move(), hover(), click(), scroll(), mark(), wait(), and say().
+The flow helpers are move(), hover(), click(), scroll(), switchPage(), mark(),
+wait(), caption(), and say().
 Export voice = true to speak and caption each say() line. Voice needs
 phonon-tts beside Traceframe, not in your project: run
 \`npx -p traceframe -p phonon-tts@${devDependencies['phonon-tts']} traceframe record ...\`, or

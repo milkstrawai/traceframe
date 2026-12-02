@@ -1,0 +1,212 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { recordScenes } from '../src/index.mjs'
+import { runCommand } from '../src/ffmpeg.mjs'
+
+test('retakes one chapter, preserves two recordings, and rebuilds title, audio and chapter times', { timeout: 90_000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe scene-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await writeFile(join(dir, 'demo.html'), '<body style="background:coral">Example</body>')
+  const flow = "export default async ({wait,mark}) => {mark('shown'); await wait(0.15)}"
+  await writeFile(join(dir, 'flow.mjs'), flow)
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=700:duration=1', join(dir, 'tone.wav')])
+  const manifest = join(dir, 'scenes.json')
+  const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id, record: { url: 'demo.html', flow: 'flow.mjs' } }))
+  scenes[1].record.url = join(dir, 'demo.html')
+  scenes[1].record.audio = { path: 'tone.wav' }
+  const project = { defaults: { preset: 'draft', viewportWidth: 240, viewportHeight: 160 }, scenes }
+  const events = []
+  const run = retake => recordScenes({ manifest, retake, onProgress: event => events.push(event) })
+  await writeFile(manifest, JSON.stringify(project))
+  const first = await run()
+  assert.ok(events.some(e => e.scene === 'one' && e.phase === 'capture'))
+  assert.ok(events.some(e => e.scene === 'two' && e.phase === 'export' && e.seconds > 0))
+  assert.ok(events.some(e => e.scene === 'three' && e.phase === 'assembly' && e.seconds > 0))
+  assert.ok(events.some(e => !e.scene && e.phase === 'export' && e.seconds > 0))
+  const bytes = await Promise.all(first.chapters.map(c => readFile(c.take)))
+  scenes[1].card = { duration: 1, background: 'white' }
+  await writeFile(manifest, JSON.stringify(project))
+  const second = await run(['two'])
+  assert.equal(second.chapters[0].take, first.chapters[0].take)
+  assert.equal(second.chapters[2].take, first.chapters[2].take)
+  assert.notEqual(second.chapters[1].take, first.chapters[1].take)
+  for (const i of [0, 2]) assert.deepEqual(await readFile(second.chapters[i].take), bytes[i])
+  assert.ok(Math.abs(second.chapters[1].contentStart - second.chapters[1].start - 1) < 1e-6)
+  assert.equal(second.chapters[2].start, second.chapters[1].end)
+  assert.ok(second.marks.every((m, i) => m.scene === scenes[i].id && m.at >= second.chapters[i].contentStart))
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_chapters', '-show_streams', '-of', 'json', second.output])
+  const probe = JSON.parse(stdout)
+  assert.deepEqual(probe.chapters.map(c => c.tags.title), scenes.map(s => s.title))
+  assert.ok(probe.streams.some(s => s.codec_type === 'audio'))
+  for (const [i, chapter] of probe.chapters.entries()) assert.ok(Math.abs(Number(chapter.start_time) - second.chapters[i].start) < 0.0011)
+  await runCommand('ffmpeg', ['-v', 'error', '-xerror', '-i', second.output, '-f', 'null', '-'])
+  const master = await readFile(second.output)
+  scenes[1].record.url = 'file:///missing-traceframe-scene.html'
+  await writeFile(manifest, JSON.stringify(project))
+  await assert.rejects(run(['two']))
+  assert.deepEqual(await readFile(second.output), master)
+  scenes[1].record.url = join(dir, 'demo.html')
+  await writeFile(manifest, JSON.stringify(project))
+  const resumed = await run()
+  assert.deepEqual(resumed.chapters.map(c => c.take), second.chapters.map(c => c.take))
+})
+
+test('scene workers inherit preloads, reload helpers on retake and preserve the selection on abort', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-retake-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const manifest = join(directory, 'project.json')
+  const helper = join(directory, 'helper.mjs')
+  await writeFile(join(directory, 'flow.mjs'), "import { label } from './helper.mjs'; export default async ({ mark, wait }) => { mark(label); await wait(0.1) }")
+  await writeFile(manifest, JSON.stringify({ defaults: { viewportWidth: 160, viewportHeight: 120, preset: 'draft' },
+    scenes: [{ id: 'demo', title: 'Demo', record: { flow: 'flow.mjs', url: 'data:text/html,Demo' } }] }))
+  const preload = join(directory, 'bootstrap.mjs')
+  await writeFile(preload, "globalThis.sceneLabel = 'first'")
+  await writeFile(helper, 'export const label = globalThis.sceneLabel')
+  const api = new URL('../src/index.mjs', import.meta.url).href
+  const script = `import { recordScenes } from ${JSON.stringify(api)}
+    const result = await recordScenes({ manifest: process.argv[1] })
+    console.log(result.marks[0].name)`
+  const { stdout } = await runCommand(process.execPath, ['--import', pathToFileURL(preload).href, '--input-type=module', '-e', script, manifest])
+  assert.equal(stdout.trim(), 'first')
+  await writeFile(helper, "export const label = 'second'")
+  const reason = new Error('stop this retake')
+  const controller = new AbortController()
+  await assert.rejects(recordScenes({ manifest, retake: ['demo'], signal: controller.signal, onProgress(event) {
+    if (event.phase === 'capture') controller.abort(reason)
+  } }), error => error === reason)
+  assert.equal((await recordScenes({ manifest })).marks[0].name, 'first')
+  assert.equal((await recordScenes({ manifest, retake: ['demo'] })).marks[0].name, 'second')
+})
+
+test('cuts named waits on frame boundaries and holds the last kept picture', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-edit-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const input = join(dir, 'sample.mp4')
+  const tones = 'aevalsrc=0.3*sin(2*PI*(440+440*gte(t\\,2))*t):d=3'
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=3',
+    '-f', 'lavfi', '-i', tones, '-c:v', 'libx264', '-c:a', 'aac', input])
+  const take = {
+    output: input, width: 160, height: 120, duration: 3, fps: 30, audio: true,
+    marks: [{ name: 'wait', at: 1 }, { name: 'ready', at: 2 }],
+    lines: [{ text: 'Done', start: 2.1, end: 2.6, click: { word: 'Done', at: 2.2 } }],
+    captions: [{ text: 'Result', start: 2.2, end: 2.8 }],
+  }
+  await writeFile(join(dir, 'take.json'), JSON.stringify(take))
+  const scene = { id: 'demo', title: 'Demo', take: 'take.json', cuts: [['wait', 'ready']], endHold: 1 }
+  const manifest = join(dir, 'project.json')
+  await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
+  const result = await recordScenes({ manifest })
+  assert.equal(result.duration, 3)
+  assert.deepEqual(result.marks, [{ name: 'ready', at: 1, scene: 'demo' }])
+  assert.ok(Math.abs(result.lines[0].click.at - 1.2) < 1e-6)
+  assert.ok(Math.abs(result.captions[0].start - 1.2) < 1e-6)
+  const { stderr } = await runCommand('ffmpeg', ['-hide_banner', '-i', result.output,
+    '-vf', 'freezedetect=n=-45dB:d=0.8', '-an', '-f', 'null', '-'])
+  const freeze = stderr.match(/freeze_start: ([\d.]+)/)
+  assert.ok(freeze && Math.abs(Number(freeze[1]) - 2) < 0.1, 'the last second shows the held result')
+  const { stdout: pcm } = await runCommand('ffmpeg', ['-v', 'error', '-i', result.output, '-map', '0:a:0',
+    '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { encoding: 'buffer' })
+  for (const [second, frequency] of [[0.25, 440], [1.25, 880], [2.25, 0]]) {
+    let crossings = 0
+    for (let i = second * 8000; i < (second + 0.5) * 8000; i++) {
+      if (pcm.readInt16LE(2 * i) <= 0 && pcm.readInt16LE(2 * i + 2) > 0) crossings++
+    }
+    assert.ok(Math.abs(2 * crossings - frequency) <= 2, 'expected ' + frequency + ' Hz at ' + second + ' s')
+  }
+  const alias = join(dir, 'alias')
+  await symlink(dir, alias, 'junction')
+  const original = await readFile(input)
+  await assert.rejects(recordScenes({ manifest, output: join(alias, 'sample.mp4') }), /different path from each source/)
+  assert.deepEqual(await readFile(input), original)
+  scene.cuts = [[2.2, 2.4]]
+  await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
+  await assert.rejects(recordScenes({ manifest }), /splits a narration line/)
+})
+
+test('joins mixed encoder delays and single-frame edits on the frame clock', async t => {
+  const dir = await mkdtemp(join(tmpdir(), "traceframe-join-'"))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const scenes = []
+  for (const [id, color] of [['fast', 'red'], ['ultrafast', 'blue']]) {
+    const output = join(dir, id + '.mp4')
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=' + color + ':s=160x120:r=30',
+      '-frames:v', '23', '-c:v', 'libx264', '-preset', id, output])
+    await writeFile(join(dir, id + '.json'), JSON.stringify({ output, width: 160, height: 120, fps: 30, duration: 23 / 30 }))
+    scenes.push({ id, title: id, take: id + '.json' })
+  }
+  const manifest = join(dir, 'project.json')
+  async function assemble(sequence) {
+    await writeFile(manifest, JSON.stringify({ scenes: sequence }))
+    return recordScenes({ manifest })
+  }
+  for (const sequence of [scenes, [...scenes].reverse()]) {
+    const result = await assemble(sequence)
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', result.output, '-vf', 'scale=1:1',
+      '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+    assert.equal(stdout.length, 46 * 3)
+    for (let frame = 0; frame < 46; frame++) {
+      const red = sequence[frame < 23 ? 0 : 1].id === 'fast'
+      assert.ok(stdout[3 * frame + (red ? 0 : 2)] > 200)
+    }
+  }
+  const result = await assemble([{ ...scenes[0], card: { duration: 1 / 30 }, cuts: [[0, 22 / 30]], endHold: 1 }])
+  assert.equal(Math.round(result.duration * 30), 32)
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    'stream=sample_aspect_ratio,color_primaries,color_transfer', '-of', 'json', result.output])
+  assert.deepEqual(JSON.parse(stdout).streams[0], { sample_aspect_ratio: '1:1', color_primaries: 'bt709', color_transfer: 'bt709' })
+})
+
+test('reuses a take after moving a project and reordering its recording options', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-portable-'))
+  const moved = dir + '-moved'
+  t.after(() => Promise.all([dir, moved].map(path => rm(path, { recursive: true, force: true }))))
+  await writeFile(join(dir, 'flow.mjs'), 'export default async ({ wait }) => wait(0.1)')
+  const record = { flow: 'flow.mjs', url: 'data:text/html,Sample', preset: 'draft', viewportWidth: 160, viewportHeight: 120 }
+  const project = { scenes: [{ id: 'one', title: 'One', record }] }
+  await writeFile(join(dir, 'project.json'), JSON.stringify(project))
+  await recordScenes({ manifest: join(dir, 'project.json') })
+  await rename(dir, moved)
+  project.scenes[0].record = Object.fromEntries(Object.entries(record).reverse())
+  await writeFile(join(moved, 'project.json'), JSON.stringify(project))
+  const phases = []
+  const master = await recordScenes({ manifest: join(moved, 'project.json'), onProgress: event => phases.push(event.phase) })
+  assert.ok(phases.includes('reuse') && !phases.includes('record'))
+  // A saved-take-only manifest needs no cache. A regular file is an unusable cache even as root.
+  await writeFile(join(moved, 'no-cache'), '')
+  await writeFile(join(moved, 'saved.json'), JSON.stringify({ directory: 'no-cache',
+    scenes: [{ id: 'one', title: 'One', take: join(master.chapters[0].take, '..', 'summary.json') }] }))
+  await recordScenes({ manifest: join(moved, 'saved.json') })
+})
+
+test('stream copy stays on the frame clock across many fractional chapter durations', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-many-scenes-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const output = join(dir, 'sample.mp4')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=60',
+    '-frames:v', '20', '-c:v', 'libx264', '-video_track_timescale', '60000', output])
+  const take = { output, width: 160, height: 120, fps: 60, duration: 20 / 60 }
+  await writeFile(join(dir, 'take.json'), JSON.stringify(take))
+  const scenes = Array.from({ length: 30 }, (_, index) => ({ id: 's' + index, title: 'Part ' + index, take: 'take.json' }))
+  const manifest = join(dir, 'project.json')
+  await writeFile(manifest, JSON.stringify({ scenes }))
+  const result = await recordScenes({ manifest })
+  assert.equal(result.duration, 10)
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
+    '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', result.output])
+  assert.deepEqual(JSON.parse(stdout).streams[0], { nb_frames: '600', avg_frame_rate: '60/1' })
+  async function frameHashes(path) {
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framehash', '-'])
+    return stdout.trim().split('\n').filter(line => !line.startsWith('#')).map(line => line.split(',').at(-1).trim())
+  }
+  const source = await frameHashes(output)
+  assert.deepEqual(await frameHashes(result.output), scenes.flatMap(() => source))
+  // Two summaries can make different promises about one cached movie.
+  await writeFile(join(dir, 'other.json'), JSON.stringify({ ...take, audio: true }))
+  await writeFile(manifest, JSON.stringify({ scenes: [scenes[0], { ...scenes[1], take: 'other.json' }] }))
+  await assert.rejects(recordScenes({ manifest }), /audio stream/)
+})

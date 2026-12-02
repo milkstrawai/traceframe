@@ -86,6 +86,8 @@ Both automatic scrolling and `scroll(target)` can move the outer page, which clo
 
 To show a result without a pointer action, use `await scroll(result)`. For a result taller than the view, use `await scroll(result, { block: 'start' })` to show its heading or `{ block: 'end' }` to show its final rows.
 
+Pass `duration` in seconds to pace a scroll, for example `await scroll(heading, { block: 'start', duration: 1.2 })`. Zero jumps to the alignment immediately. Omit the option to use Chromium's smooth scroll. The timed movement includes nested scroll panels and same-origin frame ancestors. Chromium controls any movement outside a cross-origin frame. The helper waits for layout to settle after the movement. Timed scrolls on one page run in call order, including when started together with `Promise.all()`.
+
 While rows are arriving, scroll a heading whose size and position stay stable, for example `await scroll(resultHeading, { block: 'start' })`. To align the whole result, wait until its size settles.
 
 Focus a field visibly, then type with a delay in milliseconds:
@@ -108,6 +110,22 @@ await wait(0.6)
 
 A relative path is resolved from the directory where you run Traceframe. File selection does not show an operating-system file picker. The complete example supplies an in-memory fake file so it can run on its own.
 
+If a control moves away while the pointer is arriving or dwelling, `click()` can aim once more before pressing. A second movement fails the action. Once the mouse is down, Traceframe never retries that submission.
+
+### Recording a popup
+
+Await `switchPage(page)` to follow a popup or another tab in the same browser context. Keep the original page handle to switch back, including after a popup closes. Each page needs the same capture geometry. Finish pointer actions before switching. The recorded pointer and clock carry over, and the last picture stays on screen until the new page delivers its first frame.
+
+```js
+export default async function ({ page, click, switchPage }) {
+  const opened = page.waitForEvent('popup')
+  await click(page.getByRole('button', { name: 'Open preview' }))
+  const preview = await switchPage(await opened)
+  await click(preview.getByRole('button', { name: 'Save' }))
+  await switchPage(page)
+}
+```
+
 ## Wait for the current result
 
 Before a follow-up, wait for the application to show that the current step is complete. For a conversation that appends completed replies, the example waits for the next reply by index. For streamed answers, wait for that request's completion indicator instead; the first visible text or a previous reply is not completion.
@@ -116,39 +134,18 @@ Set a Playwright timeout explicitly when an individual operation may exceed its 
 
 ## Add captions and reading time
 
-For a narrated video, use [`say()`](../README.md#add-a-voice-over) instead of the caption recipe below: the speech sets the reading time, and Traceframe draws the captions. Write each line as you would say it, in one or two short sentences, and run its actions in `during`. If the voice mispronounces a name, respell it in the spoken line and pass `captionText` with the correct spelling.
+For a narrated video, use [`say()`](../README.md#add-a-voice-over). The speech sets the reading time. Run actions in `during`, and use `captionText` for names that need a different spoken spelling.
 
-For a review video, explain what the viewer should notice. Show the caption, pause before moving the pointer, perform the action, then hold the result. Start with about 12 characters per second and a 2.5-second minimum for reading, followed by a 2.5–4 second result hold.
-
-Use Playwright's [`page.screencast.showOverlay()`](https://playwright.dev/docs/api/class-screencast#screencast-show-overlay) inside the flow. Keep the caption compact, centered, and clear of the controls and results being shown. Traceframe's covered-click check ignores this pointer-transparent caption; use `top: 32px` instead of `bottom: 32px` when it would hide controls or results near the bottom. Keep its handle and dispose of it after the result hold:
+In a silent walkthrough, `caption()` burns the text into the export for its `duration`, which defaults to 2 seconds. Allow about 12 characters per second and at least 2.5 seconds to read. When a caption introduces an action, show it, pause for reading, perform the action, then hold the result for 2.5–4 seconds. Use `avoid` to keep a visible result clear, or set an explicit top or bottom position. The summary includes the caption's start and end times.
 
 ```js
-const text = 'Open Actions to inspect the available options.'
-const caption = await page.screencast.showOverlay(`
-  <div style="position: fixed; left: 24px; right: 24px; bottom: 32px;
-    display: flex; justify-content: center; pointer-events: none;">
-    <div dir="auto" style="max-width: 720px; padding: 12px 20px; border-radius: 10px;
-      background: #18181b; color: #fff;
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16);
-      font: 500 20px/1.45 system-ui, sans-serif;
-      text-align: center; text-wrap: balance;">
-      ${text}
-    </div>
-  </div>
-`)
-try {
-  await wait(Math.max(2.5, Array.from(text).length / 12))
-  await click(page.getByRole('button', { name: 'Actions', exact: true }))
-  await page.getByRole('menu').waitFor()
-  await wait(3)
-} finally {
-  await caption.dispose()
-}
+await click(page.getByRole('button', { name: 'Save' }))
+const balance = page.getByTestId('balance')
+await balance.waitFor()
+await caption('The balance is now zero.', { duration: 3, avoid: balance })
 ```
 
-Omit `duration` when actions should happen while the caption is visible. Playwright uses milliseconds for `duration`: awaiting `showOverlay(html, { duration: 3000 })` waits until the overlay is removed. The example uses fixed text; escape dynamic text before inserting it into HTML.
-
-Playwright restores overlays after a full-page navigation, but they can briefly disappear while the new document loads. Opening a native modal `<dialog>` can also briefly cover an existing caption. For a clean caption transition, finish the reading pause and dispose of the current caption before the action that navigates or opens the dialog, then show the next caption after the destination or dialog is ready.
+To keep a caption visible while an action runs, await both in `Promise.all()`.
 
 Keep captions short. Split longer text into separate captions so each reading pause stays within the helper's 30-second limit. Reading pauses and result holds count toward the flow timeout; for a longer video, raise it with, for example, `--flow-timeout 240` (seconds).
 
@@ -211,13 +208,13 @@ Small text, focus rings and brief glitches can disappear in the reduced samples.
 
 ## Record several scenes
 
-Start with one scene at a time so capture and export have the machine to themselves. Give each scene its own MP4 and run directory. Save each summary after its recording succeeds. On restart, reuse those completed videos and resume with the first unfinished scene. Independent recordings can run concurrently on separate pages if the machine has enough headroom.
+Use a [scene manifest](#assemble-scenes-and-retake-one-chapter) to resume a recording or replace one chapter. For independently delivered MP4s, start with one scene at a time so capture and export have the machine to themselves. Give each scene its own MP4 and run directory. Save each summary after its recording succeeds. On restart, reuse those completed videos and resume with the first unfinished scene. Independent recordings can run concurrently on separate pages if the machine has enough headroom.
 
 For an API batch, pass one `AbortSignal` to each `record()` or `recordPage()`. Have the runner abort it on interruption and await the current call before exiting. For a CLI subprocess, forward the interrupt to the Traceframe process and wait for it to exit. This lets Traceframe stop its encoder and discard the unfinished output. On POSIX, a custom FFmpeg shell wrapper should use `exec` to launch the encoder so it receives the stop signal. Close any browser you opened and stop external audio recorders in your own `finally` block. A retained raw capture can be partial. Use the successfully returned summary to identify a finished scene.
 
 ## Review a narration cue or transition
 
-Save the recording summary alongside the final MP4 as in [the narrated example](#run-the-example). The [cue review script](../examples/review-cue.mjs) lists each spoken line, word-timed click, and named mark on the video clock. It opens the MP4 with the recorded filename beside the summary, falling back to the original output path if that file is absent. Add a `mark()` when your flow observes the page’s visible response.
+Save the recording summary alongside the final MP4 as in [the narrated example](#run-the-example). The [cue review script](../examples/review-cue.mjs) lists each spoken line, word-timed click, silent caption, and named mark on the video clock. A relative video path is resolved from the summary’s directory. For an absolute video path, the script first looks beside the summary for an archived copy with the same filename, then tries the original path. Add a `mark()` when your flow observes the page’s visible response.
 
 ```sh
 node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json
@@ -354,3 +351,34 @@ Where the video will appear at half its size or smaller, replace `-crf 28` with 
 ## Optional sharing
 
 With push access to a repository, current [GitHub CLI](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli) can attach the MP4 to a comment so it plays there; check `gh pr comment --help` for your version. An MP4 hosted elsewhere shows as a link, not a player, so use the WebP preview there. Upload only when asked and after checking that the recording suits the destination; recording itself uploads nothing.
+
+## Assemble scenes and retake one chapter
+
+Save a JSON manifest next to the flow files. Each scene has a stable ID and a chapter title. Paths in the manifest are relative to the manifest. Use a distinct directory for each project.
+
+```json
+{
+  "directory": ".traceframe/takes",
+  "output": ".traceframe/demo.mp4",
+  "defaults": { "preset": "standard", "appBuild": "demo-1" },
+  "scenes": [
+    { "id": "setup", "title": "Set up the account", "card": { "duration": 2, "background": "black" },
+      "record": { "url": "./recipes.html", "flow": "./narrated-flow.mjs" } },
+    { "id": "result", "title": "Review the reply", "take": "./saved-reply.json" }
+  ]
+}
+```
+
+Run `traceframe scenes demo.json` to record missing scenes sequentially and assemble them. Run `traceframe scenes demo.json --retake setup` to replace just that take. The API is `recordScenes({ manifest, output, retake, signal, onProgress })`. The returned summary includes chapter IDs, source takes, content starts, marks and narration on the assembled timeline. Chapters are embedded in the MP4. Each optional card shows the scene title on a black or white background for the requested seconds.
+
+The manifest can mix new recordings and saved Traceframe summaries with matching dimensions and FPS. Keep an archived MP4 beside its summary. Completed takes survive interruption and failed assembly. Changes to the recording options or the flow file select a fresh take. Change `appBuild` or request a retake when the app, imported helpers or fixtures change. Changing chapter titles or scene order reuses the takes. Older takes remain in the project directory for review. A truthy `record.runDirectory` keeps raw files under that take's own `raw/` directory, including on failure. Set `defaults.crf`, `defaults.encoderPreset` and `defaults.encoderThreads` to control recording and the encoding of title cards, cuts and holds. Compatible video streams are copied into the master. When codec headers or decode timing differ, Traceframe joins the decoded frames and encodes the master with the project defaults.
+
+### Cut waits and hold the result
+
+Mark the start and end of a backend wait with `mark('waiting')` and `mark('ready')`. Add `"cuts": [["waiting", "ready"]]` to that scene, and optionally `"endHold": 1.5` to freeze the last kept frame in silence for reading. Endpoints can also be times in seconds in the original take. Edits snap to frame boundaries and apply to the finished picture and its audio together, including the cursor and captions. The output summary moves retained cues onto the new clock. A caption that spans a cut keeps one cue. A caption visible on the frozen frame extends through the hold. A cut can remove a complete line of speech. A cut through part of a line is refused. Adjust edits and reassemble using the same saved take.
+
+### Inspect a complete export
+
+Run `traceframe review .traceframe/walkthrough.json` or call `reviewTake({ summary, signal })` for a JSON cue list and intervals to inspect. Review compares the movie against the summary’s duration on the frame clock, its recorded dimensions and FPS when supplied, and any promised audio stream. A mismatch returns a `media-mismatch` finding with an empty cue list. A mismatch or decode error gives the CLI a failing exit status.
+
+Review decodes the matched MP4 and flags audio below −40 dB for four seconds and near-black or near-white pictures for 0.3 seconds. It also flags chapters with less than 1.5 seconds of reading time after a caption appears, narration ends, or a click or mark occurs, whichever comes last. Time on a held caption counts. Intentional pauses, title cards and white pages can meet the detection thresholds. Use the cue number with the cue review example to see the neighboring frames and hear the transition.
