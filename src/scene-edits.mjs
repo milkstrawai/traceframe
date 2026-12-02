@@ -46,6 +46,9 @@ export function planScene(scene, take, firstFrame) {
   keep(cursor, total)
   checkScene(ranges.length, 'A scene must keep at least one frame.')
   const endFrame = output + holdFrames
+  const parts = [...ranges]
+  if (titleFrames) parts.unshift({ kind: 'card', startFrame: firstFrame, endFrame: firstFrame + titleFrames })
+  if (holdFrames) parts.push({ kind: 'hold', from: ranges.at(-1).to - 1, startFrame: output, endFrame })
   const chapter = { id: scene.id, title: scene.title, start: firstFrame / fps, contentStart: (firstFrame + titleFrames) / fps,
     end: endFrame / fps, take: take.output }
   const keptMarks = marks.filter(mark => !cuts.some(([from, to]) => mark.at >= from && mark.at < to))
@@ -68,7 +71,7 @@ export function planScene(scene, take, firstFrame) {
     const end = held ? chapter.end : mapped(caption.end)
     if (start < end) keptCaptions.push({ ...caption, scene: scene.id, start, end })
   }
-  return { total, ranges, titleFrames, holdFrames, endFrame, chapter, marks: keptMarks, lines: keptLines, captions: keptCaptions }
+  return { total, parts, firstFrame, endFrame, chapter, marks: keptMarks, lines: keptLines, captions: keptCaptions }
 
   function seconds(value) {
     if (typeof value === 'string') {
@@ -86,12 +89,12 @@ export function planScene(scene, take, firstFrame) {
   }
   function keep(from, to) {
     if (to <= from) return
-    ranges.push({ from, to, output })
+    ranges.push({ kind: 'take', from, to, startFrame: output, endFrame: output + (to - from) })
     output += to - from
   }
   function mapped(at) {
     for (const range of ranges) {
-      if (at < range.to / fps) return range.output / fps + Math.max(0, at - range.from / fps)
+      if (at < range.to / fps) return range.startFrame / fps + Math.max(0, at - range.from / fps)
     }
     return output / fps
   }

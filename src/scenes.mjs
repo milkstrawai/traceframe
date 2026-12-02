@@ -9,7 +9,7 @@ import { launchDrawingBrowser } from './browser.mjs'
 import { raceAbort } from './deadline.mjs'
 import { savedTake } from './take.mjs'
 import { encoderOptions } from './config.mjs'
-import { runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
+import { checkVideo, probeVideo, runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 import { checkScene as check, checkEdits, planScene } from './scene-edits.mjs'
@@ -55,19 +55,20 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     if (error.code !== 'ENOENT') throw error
   })
   const selected = []
+  const mediaByPath = new Map()
   for (const scene of scenes) {
     signal?.throwIfAborted()
     const settings = { ...project.defaults, ...scene.record }
     const encoder = encoderOptions(settings)
     const take = scene.take ? await savedTake(resolve(root, scene.take)) : await selectTake(scene, settings)
     check(resolve(take.output) !== output && (!destination || await realpath(take.output) !== destination), 'The assembled output must have a different path from each source take.')
-    check([30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
+    check(take.width > 0 && take.height > 0 && [30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
     if (selected.length) {
       const first = selected[0].take
       check(take.width === first.width && take.height === first.height && take.fps === first.fps, 'Scene dimensions and frame rates must match.')
     }
-    const duration = await verifyVideo(take.output, take, Boolean(take.audio), signal)
-    check(Math.round(duration * take.fps) === Math.round(take.duration * take.fps), 'The video duration differs from its saved summary.')
+    if (!mediaByPath.has(take.output)) mediaByPath.set(take.output, await probeVideo(take.output, signal))
+    checkVideo(mediaByPath.get(take.output), take, take.audio)
     const edit = planScene(scene, take, selected.at(-1)?.edit.endFrame ?? 0)
     selected.push({ scene, take, edit, encoder, browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
   }
@@ -82,16 +83,16 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     for (const key of ['browser', 'storageState']) if (options[key]) options[key] = resolve(root, options[key])
     if (options.audio) options.audio = { ...options.audio, path: resolve(root, options.audio.path) }
     const source = await readFile(options.flow)
-    const hash = serialized => createHash('sha256').update(serialized).update(source).digest('hex')
-    const digest = hash(JSON.stringify(settings, (_, value) => {
+    const serialized = JSON.stringify(settings, (_, value) => {
       if (!value || typeof value !== 'object' || Array.isArray(value)) return value
       return Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
-    }))
+    })
+    const digest = createHash('sha256').update(serialized).update(source).digest('hex')
     const pointer = join(cache, 'scene-' + scene.id + '.json')
     if (!retake.includes(scene.id)) {
       try {
         const saved = await json(pointer)
-        if (saved.digest === digest || saved.digest === hash(JSON.stringify(options))) {
+        if (saved.digest === digest) {
           const take = await savedTake(join(cache, saved.summary))
           onProgress?.({ phase: 'reuse', scene: scene.id })
           return take
@@ -124,8 +125,11 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
 
 async function recordScene(options, signal, onProgress) {
   signal?.throwIfAborted()
-  const worker = new Worker(new URL('./scene-worker.mjs', import.meta.url), {
-    workerData: { options, progress: Boolean(onProgress) }, execArgv: [],
+  // A string entry point accepts the parent's --input-type when called from stdin or --eval.
+  // Let Node inherit the worker-compatible options, including application preloads.
+  const entry = new URL('./scene-worker.mjs', import.meta.url)
+  const worker = new Worker('import(' + JSON.stringify(entry.href) + ')', {
+    eval: true, workerData: { options, progress: Boolean(onProgress) },
   })
   const abort = () => worker.postMessage('abort')
   const listener = signal && addAbortListener(signal, abort)
@@ -180,45 +184,42 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
   const captions = selected.flatMap(({ edit }) => edit.captions)
   const lines = selected.flatMap(({ edit }) => edit.lines)
   const parts = [], metadata = [';FFMETADATA1']
-  let frames = 0
+  const frames = selected.at(-1).edit.endFrame
   let cardBrowser, cardExecutable
-  let reportPart
   try {
     for (const { scene, take, browser, encoder, edit } of selected) {
       signal?.throwIfAborted()
-      const { ranges, total, holdFrames, titleFrames, chapter } = edit
-      const start = frames
-      const duration = chapter.end - chapter.start
-      reportPart = onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id, seconds: (frames - start) / fps + seconds, duration }))
-      if (scene.card) {
-        const png = join(scratch, 'title.png')
-        if (!cardBrowser || cardExecutable !== browser) {
-          await cardBrowser?.close()
-          cardBrowser = await launchDrawingBrowser(browser, signal)
-          cardExecutable = browser
-        }
-        await titleImage(cardBrowser, png, scene, take, signal)
-        await part(['-loop', '1', '-framerate', String(fps), '-i', png], titleFrames, false, encoder,
-          ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709'])
-      }
-      for (const { from, to } of ranges) {
-        const seek = from ? ['-ss', String(from / fps)] : []
-        const whole = from === 0 && to === total
-        if (whole && !audio && !/[\r\n]/.test(take.output)) {
+      const duration = (edit.endFrame - edit.firstFrame) / fps
+      for (const { kind, from, startFrame, endFrame } of edit.parts) {
+        const count = endFrame - startFrame
+        const reportPart = onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id,
+          seconds: (startFrame - edit.firstFrame) / fps + seconds, duration }))
+        const whole = kind === 'take' && from === 0 && count === edit.total
+        let path
+        if (kind === 'card') {
+          const png = join(scratch, 'title.png')
+          if (!cardBrowser || cardExecutable !== browser) {
+            await cardBrowser?.close()
+            cardBrowser = await launchDrawingBrowser(browser, signal)
+            cardExecutable = browser
+          }
+          await titleImage(cardBrowser, png, scene, take, signal)
+          path = await encodePart(['-loop', '1', '-framerate', String(fps), '-i', png], count, false, encoder, reportPart,
+            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709'])
+        } else if (kind === 'hold') {
+          path = await encodePart(['-ss', String(from / fps), '-i', take.output], count, false, encoder, reportPart,
+            ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + count / fps])
+        } else if (whole && !audio && !/[\r\n]/.test(take.output)) {
           reportPart?.(0)
-          parts.push({ path: resolve(take.output), frames: total })
-          reportPart?.(total / fps)
-          frames += total
+          path = take.output
+          reportPart?.(count / fps)
         } else {
-          await part([...seek, '-i', take.output], to - from, take.audio, whole ? undefined : encoder)
+          const seek = from ? ['-ss', String(from / fps)] : []
+          path = await encodePart([...seek, '-i', take.output], count, take.audio, whole ? undefined : encoder, reportPart)
         }
+        parts.push({ path, startFrame, endFrame })
       }
-      if (holdFrames) {
-        const last = ranges.at(-1).to - 1
-        await part(['-ss', String(last / fps), '-i', take.output], holdFrames, false, encoder,
-          ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + holdFrames / fps])
-      }
-      metadata.push('[CHAPTER]', 'TIMEBASE=1/' + fps, 'START=' + start, 'END=' + frames, 'title=' + scene.title.replace(/[\\;#=]/g, '\\$&'))
+      metadata.push('[CHAPTER]', 'TIMEBASE=1/' + fps, 'START=' + edit.firstFrame, 'END=' + edit.endFrame, 'title=' + scene.title.replace(/[\\;#=]/g, '\\$&'))
     }
     await writeFile(join(scratch, 'chapters.txt'), metadata.join('\n') + '\n')
     const movie = join(scratch, 'assembled.mp4')
@@ -239,7 +240,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
 
   // Copy complete video takes. Normalize audio to exact sample counts before joining, so AAC
   // encoder priming occurs only once and silent scenes retain their place on the soundtrack.
-  async function part(input, count, hasAudio, encoder, videoFilters = []) {
+  async function encodePart(input, count, hasAudio, encoder, reportPart, videoFilters = []) {
     const name = 'part-' + parts.length + '.mov'
     const args = ['-v', 'error', ...input]
     if (audio && !hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo')
@@ -251,8 +252,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
     if (audio) args.push('-video_track_timescale', String(fps * 1000))
     args.push(join(scratch, name))
     await runEncoder(args, { signal, duration: count / fps, onProgress: reportPart })
-    parts.push({ path: name, frames: count })
-    frames += count
+    return name
   }
 }
 
@@ -262,10 +262,11 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
 async function joinParts(parts, { fps, audio, scratch, masterEncoder, signal }) {
   let first
   let compatible = true
-  for (const part of parts.length === 1 ? [] : parts) {
+  const paths = new Set(parts.map(part => part.path))
+  for (const path of parts.length === 1 ? [] : paths) {
     const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
       '-read_intervals', '%+#1', '-show_data_hash', 'sha256', '-show_entries',
-      'stream=codec_name,extradata_hash,time_base:packet=pts,dts', '-of', 'json', part.path], { cwd: scratch, signal })
+      'stream=codec_name,extradata_hash,time_base:packet=pts,dts', '-of', 'json', path], { cwd: scratch, signal })
     const probe = JSON.parse(stdout)
     if (!probe.streams[0]?.extradata_hash || !probe.packets?.length || (first !== undefined && first !== stdout)) {
       compatible = false
@@ -276,15 +277,12 @@ async function joinParts(parts, { fps, audio, scratch, masterEncoder, signal }) 
   const metadata = ['-f', 'ffmetadata', '-i', 'chapters.txt']
   if (compatible) {
     // Only local filesystem paths go in the list. Quote apostrophes using ffconcat syntax.
-    let endFrame = 0
     // ffconcat reads durations in microseconds. Round cumulative boundaries so
     // long sequences of fractional-frame durations stay on the master clock.
     const micros = frame => Math.round(frame * 1_000_000 / fps)
-    const files = parts.map(({ path, frames }) => {
-      const start = micros(endFrame)
-      endFrame += frames
+    const files = parts.map(({ path, startFrame, endFrame }) => {
       const name = isAbsolute(path) ? 'file:' + path : path
-      return "file '" + name.replaceAll("'", "'\\''") + "'\nduration " + ((micros(endFrame) - start) / 1_000_000).toFixed(6)
+      return "file '" + name.replaceAll("'", "'\\''") + "'\nduration " + ((micros(endFrame) - micros(startFrame)) / 1_000_000).toFixed(6)
     })
     await writeFile(join(scratch, 'parts.txt'), files.join('\n') + '\n')
     return ['-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i', 'parts.txt',

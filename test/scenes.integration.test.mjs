@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { recordScenes } from '../src/index.mjs'
 import { runCommand } from '../src/ffmpeg.mjs'
@@ -55,7 +56,7 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   assert.deepEqual(resumed.chapters.map(c => c.take), second.chapters.map(c => c.take))
 })
 
-test('retakes reload imported flow helpers and an aborted retake leaves the saved selection usable', async t => {
+test('scene workers inherit preloads, reload helpers on retake and preserve the selection on abort', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-retake-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const manifest = join(directory, 'project.json')
@@ -63,8 +64,15 @@ test('retakes reload imported flow helpers and an aborted retake leaves the save
   await writeFile(join(directory, 'flow.mjs'), "import { label } from './helper.mjs'; export default async ({ mark, wait }) => { mark(label); await wait(0.1) }")
   await writeFile(manifest, JSON.stringify({ defaults: { viewportWidth: 160, viewportHeight: 120, preset: 'draft' },
     scenes: [{ id: 'demo', title: 'Demo', record: { flow: 'flow.mjs', url: 'data:text/html,Demo' } }] }))
-  await writeFile(helper, "export const label = 'first'")
-  assert.equal((await recordScenes({ manifest })).marks[0].name, 'first')
+  const preload = join(directory, 'bootstrap.mjs')
+  await writeFile(preload, "globalThis.sceneLabel = 'first'")
+  await writeFile(helper, 'export const label = globalThis.sceneLabel')
+  const api = new URL('../src/index.mjs', import.meta.url).href
+  const script = `import { recordScenes } from ${JSON.stringify(api)}
+    const result = await recordScenes({ manifest: process.argv[1] })
+    console.log(result.marks[0].name)`
+  const { stdout } = await runCommand(process.execPath, ['--import', pathToFileURL(preload).href, '--input-type=module', '-e', script, manifest])
+  assert.equal(stdout.trim(), 'first')
   await writeFile(helper, "export const label = 'second'")
   const reason = new Error('stop this retake')
   const controller = new AbortController()
@@ -179,9 +187,10 @@ test('stream copy stays on the frame clock across many fractional chapter durati
   const dir = await mkdtemp(join(tmpdir(), 'traceframe-many-scenes-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const output = join(dir, 'sample.mp4')
-  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=32x32:r=60',
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=60',
     '-frames:v', '20', '-c:v', 'libx264', '-video_track_timescale', '60000', output])
-  await writeFile(join(dir, 'take.json'), JSON.stringify({ output, width: 32, height: 32, fps: 60, duration: 20 / 60 }))
+  const take = { output, width: 160, height: 120, fps: 60, duration: 20 / 60 }
+  await writeFile(join(dir, 'take.json'), JSON.stringify(take))
   const scenes = Array.from({ length: 30 }, (_, index) => ({ id: 's' + index, title: 'Part ' + index, take: 'take.json' }))
   const manifest = join(dir, 'project.json')
   await writeFile(manifest, JSON.stringify({ scenes }))
@@ -190,4 +199,14 @@ test('stream copy stays on the frame clock across many fractional chapter durati
   const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
     '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', result.output])
   assert.deepEqual(JSON.parse(stdout).streams[0], { nb_frames: '600', avg_frame_rate: '60/1' })
+  async function frameHashes(path) {
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framehash', '-'])
+    return stdout.trim().split('\n').filter(line => !line.startsWith('#')).map(line => line.split(',').at(-1).trim())
+  }
+  const source = await frameHashes(output)
+  assert.deepEqual(await frameHashes(result.output), scenes.flatMap(() => source))
+  // Two summaries can make different promises about one cached movie.
+  await writeFile(join(dir, 'other.json'), JSON.stringify({ ...take, audio: true }))
+  await writeFile(manifest, JSON.stringify({ scenes: [scenes[0], { ...scenes[1], take: 'other.json' }] }))
+  await assert.rejects(recordScenes({ manifest }), /audio stream/)
 })
