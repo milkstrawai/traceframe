@@ -8,6 +8,12 @@ export async function savedTake(path) {
 }
 
 export async function savedVideo(summary, output) {
+  const original = resolve(dirname(summary), output)
+  if (!isAbsolute(output) && !win32.isAbsolute(output)) {
+    await access(original)
+    return original
+  }
+  // An archive can keep its original absolute path after the movie and summary move.
   const filename = isAbsolute(output) ? basename(output) : win32.basename(output)
   const sibling = resolve(dirname(summary), filename)
   try {
@@ -16,7 +22,6 @@ export async function savedVideo(summary, output) {
   } catch (error) {
     if (error.code !== 'ENOENT') throw error
   }
-  const original = resolve(dirname(summary), output)
   await access(original)
   return original
 }

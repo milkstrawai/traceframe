@@ -61,15 +61,12 @@ export function planScene(scene, take, firstFrame) {
       ...(line.click && { click: { ...line.click, at: mapped(line.click.at) } }) })
   }
   const keptCaptions = []
-  for (const range of ranges) {
-    for (const caption of captions) {
-      const start = Math.max(range.from / fps, caption.start)
-      const end = Math.min(range.to / fps, caption.end)
-      const lastPicture = (range.to - 1) / fps
-      const held = holdFrames > 0 && range === ranges.at(-1) && caption.start <= lastPicture && lastPicture <= caption.end
-      if (start < end || held) keptCaptions.push({ ...caption, scene: scene.id, start: mapped(start),
-        end: held ? chapter.end : mapped(end) })
-    }
+  const lastPicture = (ranges.at(-1).to - 1) / fps
+  for (const caption of captions) {
+    const start = mapped(caption.start)
+    const held = holdFrames > 0 && caption.start <= lastPicture && lastPicture <= caption.end
+    const end = held ? chapter.end : mapped(caption.end)
+    if (start < end) keptCaptions.push({ ...caption, scene: scene.id, start, end })
   }
   return { total, ranges, titleFrames, holdFrames, endFrame, chapter, marks: keptMarks, lines: keptLines, captions: keptCaptions }
 
@@ -94,7 +91,7 @@ export function planScene(scene, take, firstFrame) {
   }
   function mapped(at) {
     for (const range of ranges) {
-      if (at <= range.to / fps) return range.output / fps + Math.max(0, at - range.from / fps)
+      if (at < range.to / fps) return range.output / fps + Math.max(0, at - range.from / fps)
     }
     return output / fps
   }

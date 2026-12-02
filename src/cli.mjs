@@ -111,7 +111,7 @@ async function main() {
   if (args[0] === 'review') {
     if (args.length !== 2) throw new Error('Expected a recording summary path.')
     const report = await reviewTake({ summary: args[1], signal: interruption.signal })
-    if (report.findings.some(finding => finding.kind === 'decode-error')) process.exitCode = 1
+    if (report.findings.some(finding => finding.kind === 'decode-error' || finding.kind === 'media-mismatch')) process.exitCode = 1
     return process.stdout.write(JSON.stringify(report) + '\n')
   }
   if (args[0] === 'scenes') {

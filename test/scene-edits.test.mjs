@@ -2,6 +2,18 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { planScene } from '../src/scene-edits.mjs'
 
+test('each authored caption appears once across cuts, even when another has the same text', () => {
+  const take = { fps: 30, duration: 5, captions: [
+    { start: 0.5, end: 2.5, text: 'Saved' }, { start: 1, end: 2, text: 'Removed' },
+    { start: 2.5, end: 5, text: 'Saved' },
+  ] }
+  const { captions } = planScene({ id: 'demo', cuts: [[1, 2], [3, 4]], endHold: 3 }, take, 0)
+  assert.deepEqual(captions, [
+    { start: 0.5, end: 1.5, text: 'Saved', scene: 'demo' },
+    { start: 1.5, end: 6, text: 'Saved', scene: 'demo' },
+  ])
+})
+
 test('an off-frame wait preserves adjacent speech and puts ready at the splice', () => {
   const take = { fps: 30, duration: 3, marks: [{ name: 'wait', at: 0.99 }, { name: 'ready', at: 1.99 }],
     lines: [{ start: 0.1, end: 0.989, overrun: 1.8 }, { start: 1.991, end: 2.2 }],

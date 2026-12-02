@@ -58,19 +58,32 @@ export function x264Args({ crf = 18, encoderPreset = 'fast', encoderThreads = 0 
   return ['-c:v', 'libx264', '-preset', encoderPreset, '-crf', String(crf), '-threads:v', String(encoderThreads)]
 }
 
-export async function verifyVideo(path, { width, height, fps }, needsAudio, signal) {
+export async function probeVideo(path, signal) {
   const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,avg_frame_rate,duration', '-of', 'json', path], { signal })
   const { streams } = JSON.parse(stdout)
   const video = streams.find(stream => stream.codec_type === 'video')
   if (!video) throw new TraceframeError('The rendered file has no video stream.', { code: 'OUTPUT_MISMATCH' })
   const [frames, seconds] = video.avg_frame_rate.split('/').map(Number)
-  if (video.width !== width || video.height !== height || frames / seconds !== fps) {
-    throw new TraceframeError(`The rendered video is ${video.width}×${video.height} at ${video.avg_frame_rate} FPS. Expected ${width}×${height} at ${fps} FPS.`, { code: 'OUTPUT_MISMATCH' })
+  return { width: video.width, height: video.height, fps: frames / seconds, duration: Number(video.duration),
+    audio: streams.some(stream => stream.codec_type === 'audio') }
+}
+
+export function checkVideo(media, { width = media.width, height = media.height, fps = media.fps, duration }, needsAudio) {
+  if (media.width !== width || media.height !== height || media.fps !== fps) {
+    throw new TraceframeError(`The rendered video is ${media.width}×${media.height} at ${media.fps} FPS. Expected ${width}×${height} at ${fps} FPS.`, { code: 'OUTPUT_MISMATCH' })
   }
-  if (needsAudio && !streams.some(stream => stream.codec_type === 'audio')) {
+  if (needsAudio && !media.audio) {
     throw new TraceframeError('The rendered file is missing the requested audio stream.', { code: 'OUTPUT_MISMATCH' })
   }
-  return Number(video.duration)
+  if (duration !== undefined && Math.round(media.duration * fps) !== Math.round(duration * fps)) {
+    throw new TraceframeError(`The video duration differs from its saved summary. Measured ${media.duration} s, expected ${duration} s at ${fps} FPS.`, { code: 'OUTPUT_MISMATCH' })
+  }
+}
+
+export async function verifyVideo(path, expected, needsAudio, signal) {
+  const media = await probeVideo(path, signal)
+  checkVideo(media, expected, needsAudio)
+  return media.duration
 }
 
 // FFmpeg writes encoded presentation time to stdout while diagnostics stay on stderr.
