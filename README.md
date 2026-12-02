@@ -66,8 +66,10 @@ For capture quality, slower machines, GPU rendering and temporary storage, see [
 Use a scene manifest to assemble matching takes into a chaptered MP4. The manifest gives each scene a stable ID and can add a title card, remove a marked wait, or hold the result for reading. A second run reuses completed takes. To replace just the checkout scene and review the rebuilt movie:
 
 ```sh
-traceframe scenes demo.json --retake checkout --progress > walkthrough.json.tmp && mv walkthrough.json.tmp walkthrough.json
-traceframe review walkthrough.json
+mkdir -p .traceframe
+traceframe scenes demo.json --retake checkout --progress > .traceframe/walkthrough.json.tmp && \
+  mv .traceframe/walkthrough.json.tmp .traceframe/walkthrough.json
+traceframe review .traceframe/walkthrough.json
 ```
 
 `recordScenes({ manifest, output, retake, onProgress, signal })` and `reviewTake({ summary, signal })` provide the same operations in JavaScript. The review lists cues and timestamps for blank screens, silence and short reading holds. See the [scene manifest example](docs/recording-flows.md#assemble-scenes-and-retake-one-chapter).

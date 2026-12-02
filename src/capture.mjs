@@ -121,10 +121,10 @@ export async function captureFlow({ config, flow, directory, page, narration, si
         throw new TraceframeError('switchPage() needs an open page in the same browser context.', { code: 'INVALID_FLOW' })
       }
       if (next === page) return page
-      if (next !== initialPage && !reservations.has(next)) reservations.set(next, reservePage(next))
       transition = (async () => {
         await assertPageGeometry(next, config, flowSignal)
         flowSignal.throwIfAborted()
+        if (next !== initialPage && !reservations.has(next)) reservations.set(next, reservePage(next))
         try {
           await stopSubscription({ allowClosed: true })
           flowSignal.throwIfAborted()

@@ -427,6 +427,18 @@ test('records the opener, a popup, and the opener again on one timeline', { time
   })
 })
 
+test('a rejected popup preflight leaves it available while the opener is still recording', async () => {
+  await withPage(async ({ options, context, directory }) => {
+    const popup = await context.newPage()
+    await popup.setViewportSize({ width: 240, height: 160 })
+    await recordPage({ ...options, flow: async ({ switchPage, mark }) => {
+      await assert.rejects(switchPage(popup), { code: 'CAPTURE_SIZE_MISMATCH' })
+      await recordPage({ page: popup, output: join(directory, 'popup.mp4'), postRoll: 0, flow: ({ wait }) => wait(0.1) })
+      mark('still recording opener')
+    } })
+  })
+})
+
 test('a switch to a page with a caller screencast leaves that subscription running', async () => {
   await withPage(async ({ options, context }) => {
     const other = await context.newPage()

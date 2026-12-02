@@ -1,4 +1,3 @@
-import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { captionSubject, renderLabels } from './captions.mjs'

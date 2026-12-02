@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
@@ -16,6 +15,7 @@ export const DWELL_SECONDS = 0.25
 // People hold a mouse button for about 100 ms, long enough for press styles such as :active to show.
 const PRESS_HOLD_MS = 100
 const MOVE_SAMPLE_MS = 1000 / 30
+const pendingTimedScrolls = new WeakMap()
 
 export async function loadFlow(path, viewport) {
   let module
@@ -177,14 +177,29 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
     scroll: withHandles(async (handles, locator, { block = 'center', duration } = {}) => {
       checkPage(locator)
       if (!['start', 'center', 'end'].includes(block)) throw new TraceframeError('scroll() block must be start, center or end.', { code: 'INVALID_FLOW' })
-      trace.targets.push({ at: secondsSince(clock) })
-      if (duration !== undefined) durationSeconds(duration, 'scroll duration', { allowZero: true })
-      const finish = stats?.beginScroll(clock)
+      if (duration === undefined) return perform()
+      durationSeconds(duration, 'scroll duration', { allowZero: true })
+      const targetPage = page
+      const previous = pendingTimedScrolls.get(targetPage)
+      const pending = previous ? previous.then(perform, perform) : perform()
+      pendingTimedScrolls.set(targetPage, pending)
       try {
-        const { shown } = await alignScrollTarget(locator, signal, handles, block, duration)
-        if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+        await pending
       } finally {
-        finish?.()
+        if (pendingTimedScrolls.get(targetPage) === pending) pendingTimedScrolls.delete(targetPage)
+      }
+
+      async function perform() {
+        signal?.throwIfAborted()
+        checkPage(locator)
+        trace.targets.push({ at: secondsSince(clock) })
+        const finish = stats?.beginScroll(clock)
+        try {
+          const { shown } = await alignScrollTarget(locator, signal, handles, block, duration)
+          if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+        } finally {
+          finish?.()
+        }
       }
     }),
     async caption(text, { duration = 2, position, avoid } = {}) {
@@ -450,7 +465,7 @@ async function waitInFrame(frame, condition, arg, signal, timeout) {
 
 // Ask Chromium for the destination so nested panels, writing modes, scroll padding and
 // scroll margins use the same alignment as the native helper. Restore before the next paint.
-function prepareScroll(node, { block, duration, id }) {
+function prepareScroll(node, { block, duration }) {
   const elements = new Set()
   for (let target = node; target; target = target.ownerDocument.defaultView.frameElement) {
     for (const axis of ['block', 'inline']) {
@@ -465,32 +480,19 @@ function prepareScroll(node, { block, duration, id }) {
     if (target.ownerDocument.scrollingElement) elements.add(target.ownerDocument.scrollingElement)
   }
   const ports = Array.from(elements, el => ({ el, x: el.scrollLeft, y: el.scrollTop }))
-  // One record per panel, in the document which owns it. Overlapping glides
-  // share the original inline declaration until the last one finishes.
+  // Keep styles on the owning document so an iframe replacement cannot lose its parent's settings.
   const key = Symbol.for('traceframe.scrollSnap')
-  for (const { el } of ports) {
-    const saved = el.ownerDocument[key]?.get(el)
-    if (saved) el.style.setProperty('scroll-snap-type', saved.value, saved.priority)
-  }
-  let moving
-  try {
-    node.scrollIntoView({ behavior: 'instant', block })
-    moving = ports.filter(port => {
-      port.dx = port.el.scrollLeft - port.x
-      port.dy = port.el.scrollTop - port.y
-      return port.dx || port.dy
-    })
-    for (const { el } of moving) {
-      if (getComputedStyle(el).scrollSnapType === 'none') continue
-      const states = el.ownerDocument[key] ??= new Map()
-      if (!states.has(el)) states.set(el, { value: el.style.getPropertyValue('scroll-snap-type'),
-        priority: el.style.getPropertyPriority('scroll-snap-type'), owners: new Set() })
-      states.get(el).owners.add(id)
-    }
-  } finally {
-    for (const { el } of ports) {
-      if (el.ownerDocument[key]?.has(el)) el.style.setProperty('scroll-snap-type', 'none', 'important')
-    }
+  node.scrollIntoView({ behavior: 'instant', block })
+  const moving = ports.filter(port => {
+    port.dx = port.el.scrollLeft - port.x
+    port.dy = port.el.scrollTop - port.y
+    return port.dx || port.dy
+  })
+  for (const { el } of moving) {
+    if (getComputedStyle(el).scrollSnapType === 'none') continue
+    const states = el.ownerDocument[key] ??= []
+    states.push({ el, value: el.style.getPropertyValue('scroll-snap-type'), priority: el.style.getPropertyPriority('scroll-snap-type') })
+    el.style.setProperty('scroll-snap-type', 'none', 'important')
   }
   function seek(fraction) {
     for (const { el, x, y, dx, dy } of moving) {
@@ -512,17 +514,12 @@ function prepareScroll(node, { block, duration, id }) {
   }
 }
 
-function restoreScrollSnap(id) {
+function restoreScrollSnap() {
   const key = Symbol.for('traceframe.scrollSnap')
   const states = document[key]
   if (!states) return
-  for (const [el, saved] of states) {
-    if (saved.owners.delete(id) && !saved.owners.size) {
-      el.style.setProperty('scroll-snap-type', saved.value, saved.priority)
-      states.delete(el)
-    }
-  }
-  if (!states.size) delete document[key]
+  for (const { el, value, priority } of states) el.style.setProperty('scroll-snap-type', value, priority)
+  delete document[key]
 }
 
 // Awaiting the scroll waits for a scrolling panel. Chromium resolves a page scroll before it stops, and a sticky target
@@ -537,16 +534,15 @@ async function scrollIntoView(element, locator, signal, handles, block, duration
     signal?.throwIfAborted()
     let pending
     if (duration > 0) {
-      const id = randomUUID()
       const owners = []
       for (let owner = frame; owner; owner = owner.parentFrame()) owners.push(owner)
       try {
-        pending = await element.evaluateHandle(prepareScroll, { block, duration, id })
+        pending = await element.evaluateHandle(prepareScroll, { block, duration })
         handles.push(pending)
         await waitInFrame(frame, state => state.step(), pending, signal, Math.ceil(duration * 1000) + 5000)
       } finally {
         // A replacement iframe can disappear while its parent's panel survives.
-        await Promise.all(owners.map(owner => owner.evaluate(restoreScrollSnap, id).catch(() => {})))
+        await Promise.all(owners.map(owner => owner.evaluate(restoreScrollSnap).catch(() => {})))
       }
     } else {
       pending = await element.evaluateHandle((node, { block, behavior }) => ({

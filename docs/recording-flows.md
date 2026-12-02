@@ -86,7 +86,7 @@ Both automatic scrolling and `scroll(target)` can move the outer page, which clo
 
 To show a result without a pointer action, use `await scroll(result)`. For a result taller than the view, use `await scroll(result, { block: 'start' })` to show its heading or `{ block: 'end' }` to show its final rows.
 
-Pass `duration` in seconds to pace a scroll, for example `await scroll(heading, { block: 'start', duration: 1.2 })`. Zero jumps to the alignment immediately. Omit the option to use Chromium's smooth scroll. The timed movement includes nested scroll panels and same-origin frame ancestors. Chromium controls any movement outside a cross-origin frame. The helper waits for layout to settle after the movement.
+Pass `duration` in seconds to pace a scroll, for example `await scroll(heading, { block: 'start', duration: 1.2 })`. Zero jumps to the alignment immediately. Omit the option to use Chromium's smooth scroll. The timed movement includes nested scroll panels and same-origin frame ancestors. Chromium controls any movement outside a cross-origin frame. The helper waits for layout to settle after the movement. Timed scrolls on one page run in call order, including when started together with `Promise.all()`.
 
 While rows are arriving, scroll a heading whose size and position stay stable, for example `await scroll(resultHeading, { block: 'start' })`. To align the whole result, wait until its size settles.
 
@@ -214,7 +214,7 @@ For an API batch, pass one `AbortSignal` to each `record()` or `recordPage()`. H
 
 ## Review a narration cue or transition
 
-Save the recording summary alongside the final MP4 as in [the narrated example](#run-the-example). The [cue review script](../examples/review-cue.mjs) lists each spoken line, word-timed click, silent caption, and named mark on the video clock. It opens the MP4 with the recorded filename beside the summary, falling back to the original output path if that file is absent. Add a `mark()` when your flow observes the page’s visible response.
+Save the recording summary alongside the final MP4 as in [the narrated example](#run-the-example). The [cue review script](../examples/review-cue.mjs) lists each spoken line, word-timed click, silent caption, and named mark on the video clock. A relative video path is resolved from the summary’s directory. For an absolute video path, the script first looks beside the summary for an archived copy with the same filename, then tries the original path. Add a `mark()` when your flow observes the page’s visible response.
 
 ```sh
 node "$TRACEFRAME_EXAMPLES/review-cue.mjs" .traceframe/walkthrough.json
@@ -375,8 +375,10 @@ The manifest can mix new recordings and saved Traceframe summaries with matching
 
 ### Cut waits and hold the result
 
-Mark the start and end of a backend wait with `mark('waiting')` and `mark('ready')`. Add `"cuts": [["waiting", "ready"]]` to that scene, and optionally `"endHold": 1.5` to freeze the last kept frame in silence for reading. Endpoints can also be times in seconds in the original take. Edits snap to frame boundaries and apply to the finished picture and its audio together, including the cursor and captions. The output summary moves retained marks, narration and word-timed clicks onto the new clock. A cut can remove a complete line of speech. A cut through part of a line is refused. Adjust edits and reassemble using the same saved take.
+Mark the start and end of a backend wait with `mark('waiting')` and `mark('ready')`. Add `"cuts": [["waiting", "ready"]]` to that scene, and optionally `"endHold": 1.5` to freeze the last kept frame in silence for reading. Endpoints can also be times in seconds in the original take. Edits snap to frame boundaries and apply to the finished picture and its audio together, including the cursor and captions. The output summary moves retained cues onto the new clock. A caption that spans a cut keeps one cue. A caption visible on the frozen frame extends through the hold. A cut can remove a complete line of speech. A cut through part of a line is refused. Adjust edits and reassemble using the same saved take.
 
 ### Inspect a complete export
 
-Run `traceframe review walkthrough.json` or call `reviewTake({ summary, signal })` for a JSON cue list and intervals to inspect. It decodes the whole MP4 and flags audio below −40 dB for four seconds, near-black or near-white pictures for 0.3 seconds, and chapters with less than 1.5 seconds after their final cue. Intentional pauses, title cards and white pages can also meet those thresholds. A decode failure appears in the report and gives the CLI a failing exit status. Use the line, click or mark number with the cue review example to see the neighboring frames and hear the transition.
+Run `traceframe review .traceframe/walkthrough.json` or call `reviewTake({ summary, signal })` for a JSON cue list and intervals to inspect. Review compares the movie against the summary’s duration on the frame clock, its recorded dimensions and FPS when supplied, and any promised audio stream. A mismatch returns a `media-mismatch` finding with an empty cue list. A mismatch or decode error gives the CLI a failing exit status.
+
+Review decodes the matched MP4 and flags audio below −40 dB for four seconds and near-black or near-white pictures for 0.3 seconds. It also flags chapters with less than 1.5 seconds of reading time after a caption appears, narration ends, or a click or mark occurs, whichever comes last. Time on a held caption counts. Intentional pauses, title cards and white pages can meet the detection thresholds. Use the cue number with the cue review example to see the neighboring frames and hear the transition.
