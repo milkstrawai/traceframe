@@ -11,6 +11,13 @@ import { pathToFileURL } from 'node:url'
 import { record } from '../src/index.mjs'
 import { withTemporaryDirectory } from './helpers.mjs'
 
+// How long a cancelled take may take to stop. A stop that missed the abort would instead wait 30 seconds or
+// more for the timer each test below leaves running, or never finish waiting for a hook that never settles.
+// The margin is for CI runners slowed by background work:
+// on a Windows runner, a system service used more than one of four cores for a minute and slowed every test
+// then running by up to 3.6 times.
+const STOP_BUDGET_MS = 15_000
+
 // Flow source that defines markStarted(), which writes a "started" file next to the flow.
 const markStarted = `import { writeFileSync } from 'node:fs'\nconst markStarted = () => writeFileSync(new URL('./started', import.meta.url), '')\n`
 
@@ -119,9 +126,10 @@ export default () => {}`
   })
 })
 
-test('the flow timeout stops a flow that ignores its signal and removes temporary files', { timeout: 30_000 }, async () => {
+test('the flow timeout stops a flow that ignores its signal and removes temporary files', { timeout: 60_000 }, async () => {
   await withRecording('export default async () => { await new Promise(() => {}) }', async ({ options, temp, outputDirectory }) => {
-    await assert.rejects(record({ ...options, preset: 'draft', flowTimeout: 0.2, signal: AbortSignal.timeout(10_000) }), {
+    // The caller's deadline covers startup and shutdown; without the flow timeout, the flow would never end.
+    await assert.rejects(record({ ...options, preset: 'draft', flowTimeout: 0.2, signal: AbortSignal.timeout(30_000) }), {
       code: 'FLOW_TOO_LONG', message: /^Flow exceeded the 0\.2-second flow timeout\./,
     })
     assert.deepEqual(await readdir(temp), [])
@@ -146,7 +154,8 @@ test('aborting during the flow stops a pending wait and removes temporary files'
 
     await assert.rejects(record({ ...options, preset: 'draft', signal }), (error) => error === reason)
 
-    assert.ok(performance.now() - abortedAt() < 3_000)
+    // Otherwise the wait continues for Playwright's 30-second timeout.
+    assert.ok(performance.now() - abortedAt() < STOP_BUDGET_MS)
     assert.deepEqual(await readdir(temp), [])
     assert.deepEqual(await readdir(outputDirectory), [])
   })
@@ -160,7 +169,7 @@ test('aborting during a ready hook that ignores the signal stops and removes tem
 
     await assert.rejects(record({ ...options, preset: 'draft', signal }), (error) => error === reason)
 
-    assert.ok(performance.now() - abortedAt() < 3_000)
+    assert.ok(performance.now() - abortedAt() < STOP_BUDGET_MS)
     assert.deepEqual(await readdir(temp), [])
     assert.deepEqual(await readdir(outputDirectory), [])
   })
@@ -196,9 +205,9 @@ test('aborting during the post-roll stops at once and removes temporary files', 
     const reason = new Error('stop')
     const { signal, abortedAt } = abortWhenStarted(fixtures, reason)
 
-    await assert.rejects(record({ ...options, preset: 'draft', postRoll: 10, signal }), (error) => error === reason)
+    await assert.rejects(record({ ...options, preset: 'draft', postRoll: 30, signal }), (error) => error === reason)
 
-    assert.ok(performance.now() - abortedAt() < 3_000)
+    assert.ok(performance.now() - abortedAt() < STOP_BUDGET_MS)
     assert.deepEqual(await readdir(temp), [])
     assert.deepEqual(await readdir(outputDirectory), [])
   })
