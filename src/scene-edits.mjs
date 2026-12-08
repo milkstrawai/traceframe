@@ -1,5 +1,13 @@
 import { TraceframeError } from './errors.mjs'
 
+// Reading time for a title card: about 12 characters per second and at least 2.5 seconds, as the recording
+// guide advises for captions. Rounded up to a tenth of a second, a whole number of frames at 30 and 60 FPS.
+// Characters are counted as the reader sees them, so combining marks such as Arabic vowel signs add no time.
+export function titleCardSeconds(title) {
+  const characters = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(title.trim())].length
+  return Math.ceil(Math.max(2.5, characters / 12) * 10) / 10
+}
+
 export function checkScene(condition, message) {
   if (!condition) throw new TraceframeError(message, { code: 'INVALID_SCENE' })
 }
@@ -15,7 +23,7 @@ export function checkEdits({ cuts = [], endHold = 0 }) {
 export function planScene(scene, take, firstFrame) {
   const { fps, duration, marks = [], lines = [], captions = [] } = take
   const total = Math.round(duration * fps)
-  const titleFrames = scene.card ? Math.max(1, Math.round(scene.card.duration * fps)) : 0
+  const titleFrames = scene.card ? Math.max(1, Math.round((scene.card.duration ?? titleCardSeconds(scene.title)) * fps)) : 0
   const holdFrames = Math.round((scene.endHold ?? 0) * fps)
   const cuts = (scene.cuts ?? []).map(pair => pair.map(seconds)).sort((a, b) => a[0] - b[0])
   const ranges = []

@@ -1,3 +1,4 @@
+import { titleCardSeconds } from './scene-edits.mjs'
 import { savedTake, takeCues } from './take.mjs'
 import { checkVideo, probeVideo, runCommand } from './ffmpeg.mjs'
 
@@ -25,6 +26,13 @@ export async function reviewTake({ summary, signal }) {
       if (owned) last = Math.max(last, cue.kind === 'caption' ? cue.at : cue.end ?? cue.at)
     }
     if (chapter.end - last < 1.5) findings.push({ kind: 'short-hold', at: last, end: chapter.end, ...(chapter.id && { scene: chapter.id }) })
+    // A title card runs from the chapter start to its content. Allow half a frame for rounding to the frame clock.
+    if (chapter.contentStart > chapter.start && typeof chapter.title === 'string') {
+      const minimum = titleCardSeconds(chapter.title)
+      if (chapter.contentStart - chapter.start < minimum - 0.5 / (take.fps ?? media.fps)) {
+        findings.push({ kind: 'short-title-card', at: chapter.start, end: chapter.contentStart, minimum, ...(chapter.id && { scene: chapter.id }) })
+      }
+    }
   }
   // FFmpeg 5 and 7 omit custom blackdetect instance names in logs. Tag the dark
   // interval starts on stdout before inverting, so both detectors share one decode.

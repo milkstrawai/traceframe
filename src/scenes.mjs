@@ -44,7 +44,10 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     check(Boolean(scene.take) !== Boolean(scene.record), 'Each scene needs either a recording configuration or a saved take summary.')
     checkEdits(scene)
     if (scene.card) {
-      check(['black', 'white'].includes(scene.card.background ?? 'black') && Number.isFinite(scene.card.duration) && scene.card.duration > 0, 'A title card needs a positive duration in seconds and a black or white background.')
+      check(typeof scene.card === 'object' && !Array.isArray(scene.card) && Object.keys(scene.card).every(key => ['duration', 'background'].includes(key))
+        && ['black', 'white'].includes(scene.card.background ?? 'black')
+        && (scene.card.duration === undefined || (Number.isFinite(scene.card.duration) && scene.card.duration > 0)),
+        'A title card must be an object with only a black or white background and a positive duration in seconds, each optional.')
     }
   }
   check(Array.isArray(retake) && retake.every(id => scenes.some(s => s.id === id && s.record)), 'Each retake must name a recordable scene.')

@@ -1,6 +1,18 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { planScene } from '../src/scene-edits.mjs'
+import { planScene, titleCardSeconds } from '../src/scene-edits.mjs'
+
+test('a title card without a duration stays up for its reading time', () => {
+  assert.equal(titleCardSeconds('Pay'), 2.5)
+  assert.equal(titleCardSeconds(' ' + 'x'.repeat(40) + ' '), 3.4)
+  assert.equal(titleCardSeconds('ادفع الفاتورة الآن من صفحة الحساب ثم راجع الرصيد!'), 4.1)
+  // The vowel signs combine with their letters: 49 characters as read, 77 code points.
+  assert.equal(titleCardSeconds('اِدْفَعِ الفَاتُورَةَ الآنَ مِنْ صَفْحَةِ الحِسَابِ ثُمَّ رَاجِعِ الرَّصِيدَ!'), 4.1)
+  const take = { fps: 30, duration: 2 }
+  const long = 'Review the invoice, then confirm the new balance'
+  assert.equal(planScene({ id: 'a', title: long, card: {} }, take, 0).chapter.contentStart, 4)
+  assert.equal(planScene({ id: 'a', title: long, card: { duration: 1 } }, take, 0).chapter.contentStart, 1)
+})
 
 test('each authored caption appears once across cuts, even when another has the same text', () => {
   const take = { fps: 30, duration: 5, captions: [

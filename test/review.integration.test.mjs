@@ -57,6 +57,22 @@ test('review rejects stale timing and promised audio, and accepts matching silen
   assert.deepEqual((await reviewTake({ summary })).findings, [])
 })
 
+test('review flags a title card too short for its title', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-review-card-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const output = join(dir, 'cards.mp4'), summary = join(dir, 'take.json')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=96x64:r=30:d=8', '-c:v', 'libx264', output])
+  const chapters = [
+    { id: 'setup', title: 'Set up the account', start: 0, contentStart: 1, end: 3 },
+    { id: 'reply', title: 'Review the reply', start: 3, contentStart: 5.49, end: 8 },
+  ]
+  await writeFile(summary, JSON.stringify({ output, duration: 8, fps: 30, chapters }))
+  const { findings } = await reviewTake({ summary })
+  assert.deepEqual(findings.filter(item => item.kind === 'short-title-card'), [
+    { kind: 'short-title-card', at: 0, end: 1, minimum: 2.5, scene: 'setup' },
+  ])
+})
+
 test('a visible final caption gives reading time, and a later mark starts its own hold', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe-review-hold-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

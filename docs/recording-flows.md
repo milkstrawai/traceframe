@@ -362,14 +362,14 @@ Save a JSON manifest next to the flow files. Each scene has a stable ID and a ch
   "output": ".traceframe/demo.mp4",
   "defaults": { "preset": "standard", "appBuild": "demo-1" },
   "scenes": [
-    { "id": "setup", "title": "Set up the account", "card": { "duration": 2, "background": "black" },
+    { "id": "setup", "title": "Set up the account", "card": { "background": "black" },
       "record": { "url": "./recipes.html", "flow": "./narrated-flow.mjs" } },
     { "id": "result", "title": "Review the reply", "take": "./saved-reply.json" }
   ]
 }
 ```
 
-Run `traceframe scenes demo.json` to record missing scenes sequentially and assemble them. Run `traceframe scenes demo.json --retake setup` to replace just that take. The API is `recordScenes({ manifest, output, retake, signal, onProgress })`. The returned summary includes chapter IDs, source takes, content starts, marks and narration on the assembled timeline. Chapters are embedded in the MP4. Each optional card shows the scene title on a black or white background for the requested seconds.
+Run `traceframe scenes demo.json` to record missing scenes sequentially and assemble them. Run `traceframe scenes demo.json --retake setup` to replace just that take. The API is `recordScenes({ manifest, output, retake, signal, onProgress })`. The returned summary includes chapter IDs, source takes, content starts, marks and narration on the assembled timeline. Chapters are embedded in the MP4. Each optional card shows the scene title on a black or white background. Without a `duration`, the card stays up for the title's reading time: about 12 characters per second and at least 2.5 seconds. A `duration` in seconds replaces it.
 
 The manifest can mix new recordings and saved Traceframe summaries with matching dimensions and FPS. Keep an archived MP4 beside its summary. Completed takes survive interruption and failed assembly. Changes to the recording options or the flow file select a fresh take. Change `appBuild` or request a retake when the app, imported helpers or fixtures change. Changing chapter titles or scene order reuses the takes. Older takes remain in the project directory for review. A truthy `record.runDirectory` keeps raw files under that take's own `raw/` directory, including on failure. Set `defaults.crf`, `defaults.encoderPreset` and `defaults.encoderThreads` to control recording and the encoding of title cards, cuts and holds. Compatible video streams are copied into the master. When codec headers or decode timing differ, Traceframe joins the decoded frames and encodes the master with the project defaults.
 
@@ -381,4 +381,4 @@ Mark the start and end of a backend wait with `mark('waiting')` and `mark('ready
 
 Run `traceframe review .traceframe/walkthrough.json` or call `reviewTake({ summary, signal })` for a JSON cue list and intervals to inspect. Review compares the movie against the summary’s duration on the frame clock, its recorded dimensions and FPS when supplied, and any promised audio stream. A mismatch returns a `media-mismatch` finding with an empty cue list. A mismatch or decode error gives the CLI a failing exit status.
 
-Review decodes the matched MP4 and flags audio below −40 dB for four seconds and near-black or near-white pictures for 0.3 seconds. It also flags chapters with less than 1.5 seconds of reading time after a caption appears, narration ends, or a click or mark occurs, whichever comes last. Time on a held caption counts. Intentional pauses, title cards and white pages can meet the detection thresholds. Use the cue number with the cue review example to see the neighboring frames and hear the transition.
+Review decodes the matched MP4 and flags audio below −40 dB for four seconds and near-black or near-white pictures for 0.3 seconds. It also flags chapters with less than 1.5 seconds of reading time after a caption appears, narration ends, or a click or mark occurs, whichever comes last. Time on a held caption counts. A `short-title-card` finding marks a title card shown for less than its title's reading time, with that `minimum` in seconds. Intentional pauses, title cards and white pages can meet the detection thresholds. Use the cue number with the cue review example to see the neighboring frames and hear the transition.

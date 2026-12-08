@@ -51,9 +51,16 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   await assert.rejects(run(['two']))
   assert.deepEqual(await readFile(second.output), master)
   scenes[1].record.url = join(dir, 'demo.html')
+  for (const card of [{ duration: 0 }, { durration: 2 }, 2, 'white', [1]]) {
+    scenes[2].card = card
+    await writeFile(manifest, JSON.stringify(project))
+    await assert.rejects(run(), { code: 'INVALID_SCENE', message: /must be an object/ }, JSON.stringify(card))
+  }
+  scenes[2].card = { background: 'black' }
   await writeFile(manifest, JSON.stringify(project))
   const resumed = await run()
   assert.deepEqual(resumed.chapters.map(c => c.take), second.chapters.map(c => c.take))
+  assert.ok(Math.abs(resumed.chapters[2].contentStart - resumed.chapters[2].start - 2.5) < 1e-6)
 })
 
 test('scene workers inherit preloads, reload helpers on retake and preserve the selection on abort', async t => {
