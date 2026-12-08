@@ -193,13 +193,8 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
         signal?.throwIfAborted()
         checkPage(locator)
         trace.targets.push({ at: secondsSince(clock) })
-        const finish = stats?.beginScroll(clock)
-        try {
-          const { shown } = await alignScrollTarget(locator, signal, handles, block, duration)
-          if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
-        } finally {
-          finish?.()
-        }
+        const { shown } = await alignScrollTarget(locator, signal, handles, block, duration, stats && (() => stats.beginScroll(clock)))
+        if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
       }
     }),
     async caption(text, { duration = 2, position, avoid } = {}) {
@@ -307,7 +302,8 @@ async function reveal(element, locator, signal, handles) {
   return first.visible ? first : scrollAndObserve(first.element, locator, signal, handles, 'center')
 }
 
-async function alignScrollTarget(locator, signal, handles, block, duration) {
+// `measure` starts a scroll measurement and returns the function that ends it with the target's travel in CSS pixels.
+async function alignScrollTarget(locator, signal, handles, block, duration, measure) {
   let corrections = 0
   for (let attempt = 0; attempt < 2 && corrections < 3; attempt++) {
     let element, frame
@@ -317,7 +313,16 @@ async function alignScrollTarget(locator, signal, handles, block, duration) {
       element = found.element
       frame = await element.ownerFrame()
       if (!frame) continue
-      let target = await scrollIntoView(element, locator, signal, handles, block, attempt === 0 ? duration : undefined)
+      // Measure only the authored movement: from when the first scroll starts until it settles, without the wait for
+      // the target, alignment corrections or a retry after a reload. An instant jump is not judged.
+      let finish, target, travel
+      const start = attempt === 0 && measure ? () => { finish = measure() } : undefined
+      try {
+        target = await scrollIntoView(element, locator, signal, handles, block, attempt === 0 ? duration : undefined, start)
+        if (duration !== 0) travel = Math.hypot(target.box.x - found.box.x, target.box.y - found.box.y)
+      } finally {
+        finish?.(travel)
+      }
       while (corrections < 3) {
         const scrolled = target.element
         target = await scrollIntoView(scrolled, locator, signal, handles, block)
@@ -524,7 +529,8 @@ function restoreScrollSnap() {
 
 // Awaiting the scroll waits for a scrolling panel. Chromium resolves a page scroll before it stops, and a sticky target
 // or iframe can stay put while its page scrolls, so also wait for every enclosing page to stop.
-async function scrollIntoView(element, locator, signal, handles, block, duration) {
+// `onStart` runs as soon as the scroll has been started in the page.
+async function scrollIntoView(element, locator, signal, handles, block, duration, onStart) {
   signal?.throwIfAborted()
   try {
     const frameElements = []
@@ -539,6 +545,7 @@ async function scrollIntoView(element, locator, signal, handles, block, duration
       try {
         pending = await element.evaluateHandle(prepareScroll, { block, duration })
         handles.push(pending)
+        onStart?.()
         await waitInFrame(frame, state => state.step(), pending, signal, Math.ceil(duration * 1000) + 5000)
       } finally {
         // A replacement iframe can disappear while its parent's panel survives.
@@ -549,6 +556,7 @@ async function scrollIntoView(element, locator, signal, handles, block, duration
         scrolling: node.scrollIntoView({ behavior, block }), samples: 0,
       }), { block, behavior: duration === 0 ? 'instant' : 'smooth' })
       handles.push(pending)
+      onStart?.()
       await waitInFrame(frame, state => state.scrolling ?? true, pending, signal)
     }
     while (frame) {

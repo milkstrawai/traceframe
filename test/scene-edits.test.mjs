@@ -14,6 +14,24 @@ test('a title card without a duration stays up for its reading time', () => {
   assert.equal(planScene({ id: 'a', title: long, card: { duration: 1 } }, take, 0).chapter.contentStart, 1)
 })
 
+test('choppy scrolls move onto the assembled timeline unless a cut removes them', () => {
+  const take = { fps: 30, duration: 5, choppyScrolls: [
+    { start: 1.2, end: 1.8, motionFps: 20, longestFreezeMs: 90 }, { start: 3, end: 3.5, motionFps: 27, longestFreezeMs: 50 },
+  ] }
+  const { choppyScrolls } = planScene({ id: 'demo', title: 'Demo', card: { duration: 1 }, cuts: [[1, 2]] }, take, 30)
+  // The scene starts 1 s into the movie behind a 1-second card, and the cut removes 1 s before the kept scroll.
+  assert.deepEqual(choppyScrolls, [{ start: 4, end: 4.5, motionFps: 27, longestFreezeMs: 50, scene: 'demo' }])
+
+  // A scroll that ends 10 ms after a cut leaves less than a frame at 60 FPS, which is dropped.
+  const grazing = { fps: 60, duration: 5, choppyScrolls: [{ start: 1.5, end: 2.01, motionFps: 27, longestFreezeMs: 50 }] }
+  assert.deepEqual(planScene({ id: 'demo', cuts: [[1, 2]] }, grazing, 0).choppyScrolls, [])
+  // A frame and a fifth past the cut remain and are kept.
+  grazing.choppyScrolls[0].end = 2 + 1.2 / 60
+  assert.equal(planScene({ id: 'demo', cuts: [[1, 2]] }, grazing, 0).choppyScrolls.length, 1)
+  // Adjacent cuts that together cover a scroll leave nothing of it.
+  assert.deepEqual(planScene({ id: 'demo', cuts: [[1, 1.5], [1.5, 2]] }, take, 0).choppyScrolls.map(({ start }) => start), [2])
+})
+
 test('each authored caption appears once across cuts, even when another has the same text', () => {
   const take = { fps: 30, duration: 5, captions: [
     { start: 0.5, end: 2.5, text: 'Saved' }, { start: 1, end: 2, text: 'Removed' },

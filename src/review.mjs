@@ -54,6 +54,9 @@ export async function reviewTake({ summary, signal }) {
     if (error.code !== 'COMMAND_FAILED') throw error
     findings.push({ kind: 'decode-error', message: error.message })
   }
+  for (const { start, end, motionFps, longestFreezeMs, scene } of take.choppyScrolls ?? []) {
+    findings.push({ kind: 'choppy-scroll', at: start, end, motionFps, longestFreezeMs, ...(scene && { scene }) })
+  }
   findings.sort((a, b) => (a.at ?? 0) - (b.at ?? 0))
   return { output: take.output, duration: media.duration, cues, findings }
 }

@@ -479,6 +479,47 @@ test('scroll diagnostics distinguish moving source pictures from a stationary ta
     } })
     const [moving, still] = result.captureStats.scrolls
     assert.ok(moving.end - moving.start >= 0.6 && moving.changedFrames > 1 && moving.changedFps > 0)
+    assert.ok(moving.distance > 500 && moving.motionSeconds > 0.3 && moving.motionFps > 0)
     assert.equal(still.changedFrames, 0)
+    assert.equal(still.distance, 0)
+    assert.equal(still.motionFps, 0)
+  })
+})
+
+test('scroll measurement starts once the target exists and does not judge an instant jump', async () => {
+  await withPage(async ({ page, options }) => {
+    await page.setContent('<body style="height:4000px"><p id="status">Loading</p></body>')
+    const result = await recordPage({ ...options, captureDiagnostics: true, flow: async ({ scroll }) => {
+      // The label changes while scroll() waits for its target, which appears after 0.6 seconds.
+      await page.evaluate(() => {
+        let count = 0
+        const tick = setInterval(() => { document.getElementById('status').textContent = `Loading ${++count}` }, 100)
+        setTimeout(() => {
+          clearInterval(tick)
+          document.body.insertAdjacentHTML('beforeend', '<h1 style="margin-top:3000px">Result</h1>')
+        }, 600)
+      })
+      await scroll(page.getByRole('heading'))
+      await scroll(page.locator('#status'), { duration: 0 })
+    } })
+    const [found, jump] = result.captureStats.scrolls
+    assert.ok(found.start >= 0.6 && found.distance > 1000, JSON.stringify(found))
+    assert.equal(jump.distance, undefined)
+  })
+})
+
+test('a scroll the page cannot paint at the output rate is reported as choppy', async (t) => {
+  const warnings = t.mock.method(console, 'error', () => {})
+  await withPage(async ({ page, options }) => {
+    // A fixed background makes Chromium paint each scroll step on the main thread, which is kept busy for
+    // 50 ms of every frame, so at most about 20 new pictures a second can appear.
+    await page.setContent(`<body style="height:6000px;background:linear-gradient(red, blue) fixed">
+      <h1 style="margin-top:5000px">Result</h1>
+      <script>requestAnimationFrame(function busy() { const until = performance.now() + 50; while (performance.now() < until); requestAnimationFrame(busy) })</script></body>`)
+    const result = await recordPage({ ...options, fps: 60, flow: async ({ scroll }) => scroll(page.getByRole('heading'), { duration: 1.5 }) })
+    assert.equal(result.choppyScrolls.length, 1)
+    assert.ok(result.choppyScrolls[0].motionFps < 45)
+    assert.equal(result.captureStats, undefined)
+    assert.match(warnings.mock.calls.at(-1).arguments[0], /received \d+ frames per second while moving(, with a pause of up to [\d.]+ s)?, against 60 FPS output/)
   })
 })

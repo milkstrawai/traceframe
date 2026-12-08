@@ -186,6 +186,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
   const marks = selected.flatMap(({ edit }) => edit.marks)
   const captions = selected.flatMap(({ edit }) => edit.captions)
   const lines = selected.flatMap(({ edit }) => edit.lines)
+  const choppyScrolls = selected.flatMap(({ edit }) => edit.choppyScrolls)
   const parts = [], metadata = [';FFMETADATA1']
   const frames = selected.at(-1).edit.endFrame
   let cardBrowser, cardExecutable
@@ -236,7 +237,8 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
     check(Math.round(duration * fps) === frames, 'Assembled video length differs from the scene timeline.')
     signal?.throwIfAborted()
     await rename(movie, output)
-    return { output, width, height, fps, duration, chapters, marks, lines, ...(captions.length && { captions }), lineCount: lines.length, ...(audio && { audio }) }
+    return { output, width, height, fps, duration, chapters, marks, lines, ...(captions.length && { captions }), lineCount: lines.length,
+      ...(choppyScrolls.length && { choppyScrolls }), ...(audio && { audio }) }
   } finally {
     try { await cardBrowser?.close() } finally { await rm(scratch, { recursive: true, force: true }) }
   }

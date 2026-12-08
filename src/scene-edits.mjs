@@ -79,7 +79,12 @@ export function planScene(scene, take, firstFrame) {
     const end = held ? chapter.end : mapped(caption.end)
     if (start < end) keptCaptions.push({ ...caption, scene: scene.id, start, end })
   }
-  return { total, parts, firstFrame, endFrame, chapter, marks: keptMarks, lines: keptLines, captions: keptCaptions }
+  // A choppy scroll moves onto the assembled timeline unless a cut removes all of it.
+  const keptChoppy = (take.choppyScrolls ?? []).filter(scroll => !cuts.some(([from, to]) => scroll.start >= from && scroll.end <= to))
+    .map(scroll => ({ ...scroll, scene: scene.id, start: mapped(scroll.start), end: mapped(scroll.end) }))
+    // A scroll that only grazes a cut can leave a stub shorter than a frame.
+    .filter(scroll => scroll.end - scroll.start > 1 / fps - 1e-9)
+  return { total, parts, firstFrame, endFrame, chapter, marks: keptMarks, lines: keptLines, captions: keptCaptions, choppyScrolls: keptChoppy }
 
   function seconds(value) {
     if (typeof value === 'string') {

@@ -7,6 +7,7 @@ import { createAudioConfig, createConfig, createPageConfig } from './config.mjs'
 import { graphicsAdvice } from './browser.mjs'
 import { silentOverlays } from './captions.mjs'
 import { captureFlow, reservePage } from './capture.mjs'
+import { STALL_MS } from './capture-stats.mjs'
 import { addDiagnostics, retainedFile } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
 import { createFlow, loadFlow } from './flow.mjs'
@@ -79,6 +80,7 @@ async function recordFlow({ config, flow, signal, page }) {
     const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: [...(narrated.captions ?? []), ...silent] })
     const lines = narrated.audio?.spoken ?? []
     const advice = graphicsAdvice(capture.graphics, Boolean(page))
+    if (capture.choppyScrolls) warnChoppy(capture.choppyScrolls, { fps: config.video.fps, scale: config.scale }, capture.graphics)
     return {
       recorder: `traceframe@${version}`,
       ...(config.appBuild !== undefined && { appBuild: config.appBuild }),
@@ -94,6 +96,7 @@ async function recordFlow({ config, flow, signal, page }) {
       clickCount: trace.clicks.length,
       ...(narration ? { lineCount: lines.length, lines } : {}),
       graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
+      ...(capture.choppyScrolls && { choppyScrolls: capture.choppyScrolls }),
       runDirectory: config.runDirectory,
       ...(audio || narrated.audio ? { audio: true } : {}),
       ...(capture.captureStats ? { captureStats: capture.captureStats } : {}),
@@ -113,4 +116,18 @@ async function recordFlow({ config, flow, signal, page }) {
       else await cleanup
     }
   }
+}
+
+function warnChoppy(scrolls, { fps, scale }, graphics) {
+  const rates = scrolls.map(scroll => scroll.motionFps)
+  const low = Math.round(Math.min(...rates)), high = Math.round(Math.max(...rates))
+  const range = low === high ? `${low}` : `${low}–${high}`
+  const pause = Math.max(...scrolls.map(scroll => scroll.longestFreezeMs))
+  const paused = pause >= STALL_MS ? `, with a pause of up to ${(pause / 1000).toFixed(2)} s` : ''
+  const which = scrolls.length === 1 ? `The scroll at ${scrolls[0].start.toFixed(1)} s` : `${scrolls.length} scrolls`
+  const hints = [
+    ...(graphics?.hardwareAccelerated === false ? ['This take used software rendering; GPU rendering usually makes scrolling smoother.'] : []),
+    scale === 2 ? 'Recording at scale 1, or with less other work on the machine, can help.' : 'Less other work on the machine can help.',
+  ]
+  console.error(`traceframe: ${which} received ${range} frames per second while moving${paused}, against ${fps} FPS output, so the motion may look choppy. ${hints.join(' ')}`)
 }

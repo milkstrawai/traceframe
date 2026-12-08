@@ -66,10 +66,12 @@ test('review flags a title card too short for its title', async t => {
     { id: 'setup', title: 'Set up the account', start: 0, contentStart: 1, end: 3 },
     { id: 'reply', title: 'Review the reply', start: 3, contentStart: 5.49, end: 8 },
   ]
-  await writeFile(summary, JSON.stringify({ output, duration: 8, fps: 30, chapters }))
+  const choppyScrolls = [{ start: 6, end: 6.8, motionFps: 27, longestFreezeMs: 50, scene: 'reply' }]
+  await writeFile(summary, JSON.stringify({ output, duration: 8, fps: 30, chapters, choppyScrolls }))
   const { findings } = await reviewTake({ summary })
-  assert.deepEqual(findings.filter(item => item.kind === 'short-title-card'), [
+  assert.deepEqual(findings.filter(item => ['short-title-card', 'choppy-scroll'].includes(item.kind)), [
     { kind: 'short-title-card', at: 0, end: 1, minimum: 2.5, scene: 'setup' },
+    { kind: 'choppy-scroll', at: 6, end: 6.8, motionFps: 27, longestFreezeMs: 50, scene: 'reply' },
   ])
 })
 

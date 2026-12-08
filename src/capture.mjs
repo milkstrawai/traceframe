@@ -5,7 +5,7 @@ import { runFiles } from './config.mjs'
 import { TraceframeError } from './errors.mjs'
 import { addDiagnostics, retainedFile } from './diagnostics.mjs'
 import { createFlowApi, createTrace, secondsSince } from './flow.mjs'
-import { createCaptureStats } from './capture-stats.mjs'
+import { choppyScrolls, createCaptureStats } from './capture-stats.mjs'
 import { createJpegCapture } from './jpeg-capture.mjs'
 import { inspectGraphics, launchBrowser } from './browser.mjs'
 import { raceAbort, withDeadline } from './deadline.mjs'
@@ -33,7 +33,8 @@ export async function captureFlow({ config, flow, directory, page, narration, si
   const files = runFiles(directory)
   const rawPath = files.capture
   const trace = createTrace(flow.initialPointer)
-  const stats = config.captureDiagnostics ? createCaptureStats() : undefined
+  // Always measured, for the choppy-scroll warning; the full statistics are reported only with diagnostics.
+  const stats = createCaptureStats()
 
   signal.throwIfAborted()
   const { browser, graphics } = page
@@ -80,7 +81,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     }
 
     signal.throwIfAborted()
-    capture = createJpegCapture(rawPath, { ...config.video, onPicture: stats?.observePicture, onError: cause => captureErrors.abort(new TraceframeError(`Could not save capture: ${cause.message}`, { code: 'CAPTURE_FAILED', cause })) })
+    capture = createJpegCapture(rawPath, { ...config.video, onPicture: stats.observePicture, onError: cause => captureErrors.abort(new TraceframeError(`Could not save capture: ${cause.message}`, { code: 'CAPTURE_FAILED', cause })) })
     const initialPage = page
     if (browser) reservations.set(page, reservePage(page))
 
@@ -95,7 +96,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
           captureErrors.abort(new TraceframeError(`Screencast frames changed size during recording, from ${describeSize(firstSize)} to ${describeSize(size)}. Keep the page geometry fixed while recording.`, { code: 'CAPTURE_SIZE_CHANGED' }))
           return
         }
-        stats?.observe(frame.timestamp, performance.now())
+        stats.observe(frame.timestamp, performance.now())
         return capture.append(frame)
       } })
       subscription = target
@@ -170,7 +171,10 @@ export async function captureFlow({ config, flow, directory, page, narration, si
     await delay(config.postRoll * 1000, undefined, { signal })
     // Stop the page subscription only once, including when shutdown fails.
     await stopCapture()
-    return { rawPath, trace, startedAt: clock, graphics, ...(stats ? { captureStats: { ...stats.summary(), ...capture.stats } } : {}) }
+    const summary = stats.summary()
+    const choppy = choppyScrolls(summary.scrolls, { fps: config.video.fps, scale: config.scale })
+    return { rawPath, trace, startedAt: clock, graphics, ...(choppy.length && { choppyScrolls: choppy }),
+      ...(config.captureDiagnostics ? { captureStats: { ...summary, ...capture.stats } } : {}) }
   } catch (error) {
     failed = true
     // A writer failure during cleanup must not replace the initiating failure.
