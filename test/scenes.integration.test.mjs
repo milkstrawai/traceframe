@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { recordScenes } from '../src/index.mjs'
 import { runCommand } from '../src/ffmpeg.mjs'
@@ -88,6 +88,25 @@ test('scene workers inherit preloads, reload helpers on retake and preserve the 
   } }), error => error === reason)
   assert.equal((await recordScenes({ manifest })).marks[0].name, 'first')
   assert.equal((await recordScenes({ manifest, retake: ['demo'] })).marks[0].name, 'second')
+})
+
+test('a recorded scene names itself in its warnings on stderr', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-scene-warning-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await writeFile(join(dir, 'flow.mjs'), `export default async () => {
+    process.stderr.write('Step 1\\rStep 2\\r')
+    console.error('traceframe: A warning.')
+    process.stderr.write(Buffer.from('caf\\xe9 ', 'latin1'))
+    process.stderr.write('Other output')
+  }`)
+  const manifest = join(dir, 'scenes.json')
+  await writeFile(manifest, JSON.stringify({ defaults: { preset: 'draft', viewportWidth: 160, viewportHeight: 120 },
+    scenes: [{ id: 'warned', title: 'Warned', record: { url: 'data:text/html,Page', flow: 'flow.mjs' } }] }))
+  const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
+  const { stderr } = await runCommand(process.execPath, [cli, 'scenes', manifest], { encoding: 'latin1' })
+  // Only Traceframe's lines change. Other output keeps its bytes, including carriage returns, text that is not UTF-8
+  // and a missing final newline.
+  assert.match(stderr, /Step 1\rStep 2\rtraceframe: warned: A warning\.\ncaf\xe9 Other output$/)
 })
 
 test('cuts named waits on frame boundaries and holds the last kept picture', async t => {

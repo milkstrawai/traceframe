@@ -3,6 +3,12 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { record } from './record.mjs'
 
+// Name the scene in Traceframe's warnings, such as a choppy scroll. Traceframe writes each one whole, and other
+// output passes through unchanged.
+const write = process.stderr.write
+process.stderr.write = (chunk, ...rest) => write.call(process.stderr, typeof chunk === 'string' && chunk.startsWith('traceframe: ')
+  ? 'traceframe: ' + workerData.id + ': ' + chunk.slice('traceframe: '.length) : chunk, ...rest)
+
 const controller = new AbortController()
 parentPort.once('message', () => controller.abort())
 try {

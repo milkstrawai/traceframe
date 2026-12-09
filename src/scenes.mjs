@@ -109,7 +109,7 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     const dir = await mkdtemp(join(cache, 'take-' + scene.id + '-'))
     const pending = pointer + '.' + randomUUID() + '.tmp'
     try {
-      const take = await recordScene({
+      const take = await recordScene(scene.id, {
         ...options, runDirectory: options.runDirectory ? join(dir, 'raw') : undefined, output: join(dir, 'take.mp4'),
       }, signal, onProgress && (event => onProgress({ ...event, scene: scene.id })))
       await writeFile(join(dir, 'summary.json'), JSON.stringify(take))
@@ -126,13 +126,13 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
   }
 }
 
-async function recordScene(options, signal, onProgress) {
+async function recordScene(id, options, signal, onProgress) {
   signal?.throwIfAborted()
   // A string entry point accepts the parent's --input-type when called from stdin or --eval.
   // Let Node inherit the worker-compatible options, including application preloads.
   const entry = new URL('./scene-worker.mjs', import.meta.url)
   const worker = new Worker('import(' + JSON.stringify(entry.href) + ')', {
-    eval: true, workerData: { options, progress: Boolean(onProgress) },
+    eval: true, workerData: { id, options, progress: Boolean(onProgress) },
   })
   const abort = () => worker.postMessage('abort')
   const listener = signal && addAbortListener(signal, abort)

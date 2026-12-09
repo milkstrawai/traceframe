@@ -74,7 +74,7 @@ traceframe review .traceframe/walkthrough.json
 
 `recordScenes({ manifest, output, retake, onProgress, signal })` and `reviewTake({ summary, signal })` provide the same operations in JavaScript. The review lists cues and timestamps for blank screens, silence, short reading holds, title cards too brief to read and choppy scrolls. Title cards themselves are not reported as blank or silent. See the [scene manifest example](docs/recording-flows.md#assemble-scenes-and-retake-one-chapter).
 
-Pass `--progress` to `record` or `scenes` to see the current phase, elapsed capture time, scene ID during a batch, and encoded seconds during export on stderr. Standard output remains the JSON result. The recording and scene APIs accept a synchronous `onProgress(event)` callback. Before recording on a new machine, `traceframe prepare-voice` (`prepareVoice({ signal })` in JavaScript) downloads and loads the pinned voice model and exits.
+Pass `--progress` to `record` or `scenes` to see the current phase, elapsed capture time, scene ID during a batch, and encoded seconds during export on stderr. Standard output remains the JSON result. During `scenes`, warnings from a scene's recording start with its ID, such as `traceframe: checkout: The scroll at 2.4 s received …`. The recording and scene APIs accept a synchronous `onProgress(event)` callback. Before recording on a new machine, `traceframe prepare-voice` (`prepareVoice({ signal })` in JavaScript) downloads and loads the pinned voice model and exits.
 
 ### Keep run files and diagnose failures
 
