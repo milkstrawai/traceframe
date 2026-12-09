@@ -9,7 +9,7 @@ import { launchDrawingBrowser } from './browser.mjs'
 import { raceAbort } from './deadline.mjs'
 import { savedTake } from './take.mjs'
 import { encoderOptions } from './config.mjs'
-import { checkVideo, probeVideo, runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
+import { STEREO, checkVideo, probeVideo, runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 import { checkScene as check, checkEdits, planScene } from './scene-edits.mjs'
@@ -73,7 +73,7 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     if (!mediaByPath.has(take.output)) mediaByPath.set(take.output, await probeVideo(take.output, signal))
     checkVideo(mediaByPath.get(take.output), take, take.audio)
     const edit = planScene(scene, take, selected.at(-1)?.edit.endFrame ?? 0)
-    selected.push({ scene, take, edit, encoder, browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
+    selected.push({ scene, take, media: mediaByPath.get(take.output), edit, encoder, browser: settings.browser ? resolve(root, settings.browser) : process.env.CHROME_PATH })
   }
   onProgress?.({ phase: 'assembly' })
   return assemble(selected, output, encoderOptions(project.defaults ?? {}), signal, onProgress)
@@ -191,15 +191,14 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
   const frames = selected.at(-1).edit.endFrame
   let cardBrowser, cardExecutable
   try {
-    for (const { scene, take, browser, encoder, edit } of selected) {
+    for (const { scene, take, media, browser, encoder, edit } of selected) {
       signal?.throwIfAborted()
       const duration = (edit.endFrame - edit.firstFrame) / fps
+      const report = at => onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id,
+        seconds: (at - edit.firstFrame) / fps + seconds, duration }))
       for (const { kind, from, startFrame, endFrame } of edit.parts) {
         const count = endFrame - startFrame
-        const reportPart = onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id,
-          seconds: (startFrame - edit.firstFrame) / fps + seconds, duration }))
         const whole = kind === 'take' && from === 0 && count === edit.total
-        let path
         if (kind === 'card') {
           const png = join(scratch, 'title.png')
           if (!cardBrowser || cardExecutable !== browser) {
@@ -208,28 +207,33 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
             cardExecutable = browser
           }
           await titleImage(cardBrowser, png, scene, take, signal)
-          path = await encodePart(['-loop', '1', '-framerate', String(fps), '-i', png], count, false, encoder, reportPart,
-            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709'])
+          parts.push({ startFrame, endFrame, path: await videoPart(['-loop', '1', '-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
+            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709']) })
         } else if (kind === 'hold') {
-          path = await encodePart(['-ss', String(from / fps), '-i', take.output], count, false, encoder, reportPart,
-            ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + count / fps])
-        } else if (whole && !audio && !/[\r\n]/.test(take.output)) {
-          reportPart?.(0)
-          path = take.output
-          reportPart?.(count / fps)
+          parts.push({ startFrame, endFrame, path: await videoPart(['-ss', String(from / fps), '-i', take.output], count, encoder, report(startFrame),
+            ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + count / fps]) })
+        } else if (whole && !media.audio && !/[\r\n]/.test(take.output)) {
+          // Only a whole take without sound goes into the concat list as it is. A take's sound would delay its
+          // pictures there.
+          const progress = report(startFrame)
+          progress?.(0)
+          parts.push({ path: take.output, startFrame, endFrame })
+          progress?.(count / fps)
         } else {
           const seek = from ? ['-ss', String(from / fps)] : []
-          path = await encodePart([...seek, '-i', take.output], count, take.audio, whole ? undefined : encoder, reportPart)
+          parts.push({ startFrame, endFrame, path: await videoPart([...seek, '-i', take.output], count, whole ? undefined : encoder, report(startFrame)) })
         }
-        parts.push({ path, startFrame, endFrame })
       }
       metadata.push('[CHAPTER]', 'TIMEBASE=1/' + fps, 'START=' + edit.firstFrame, 'END=' + edit.endFrame, 'title=' + scene.title.replace(/[\\;#=]/g, '\\$&'))
     }
     await writeFile(join(scratch, 'chapters.txt'), metadata.join('\n') + '\n')
     const movie = join(scratch, 'assembled.mp4')
-    const joinArgs = await joinParts(parts, { fps, audio, scratch, masterEncoder, signal })
-    await runEncoder(['-v', 'error', ...joinArgs, ...(audio ? ['-c:a', 'aac', '-b:a', '192k'] : []),
-      '-movflags', '+faststart', movie], {
+    const pictures = await joinPictures(parts, { fps, scratch, masterEncoder, signal })
+    const sound = audio ? await soundtrack() : []
+    await runEncoder(['-v', 'error', ...pictures.inputs, ...sound, '-f', 'ffmetadata', '-i', 'chapters.txt',
+      ...(pictures.filters.length ? ['-filter_complex_threads', '1', '-filter_complex', pictures.filters.join(';')] : []),
+      '-map', pictures.map, ...(audio ? ['-map', pictures.inputCount + ':a:0', '-c:a', 'aac', '-b:a', '192k'] : []),
+      '-map_chapters', String(pictures.inputCount + (audio ? 1 : 0)), ...pictures.codec, '-movflags', '+faststart', movie], {
       cwd: scratch, signal, duration: frames / fps,
       onProgress: onProgress && (seconds => onProgress({ phase: 'export', seconds, duration: frames / fps })),
     })
@@ -243,28 +247,45 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
     try { await cardBrowser?.close() } finally { await rm(scratch, { recursive: true, force: true }) }
   }
 
-  // Copy complete video takes. Normalize audio to exact sample counts before joining, so AAC
-  // encoder priming occurs only once and silent scenes retain their place on the soundtrack.
-  async function encodePart(input, count, hasAudio, encoder, reportPart, videoFilters = []) {
+  // Pictures only: encoded, or copied when there is no encoder. Encoded parts keep x264's own time base, which a
+  // Traceframe take shares, so they join copied pictures. Parts are counted in frames, since FFmpeg ends a copy
+  // limited by time on decoding time, which would let in the next keyframe.
+  async function videoPart(input, count, encoder, reportPart, options = []) {
     const name = 'part-' + parts.length + '.mov'
-    const args = ['-v', 'error', ...input]
-    if (audio && !hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo')
-    args.push('-map', '0:v:0', '-t', String(count / fps), ...(encoder ? x264Args(encoder) : ['-c:v', 'copy']))
-    if (encoder) args.push(...videoFilters, '-pix_fmt', 'yuv420p', '-g', String(fps * 2), '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709')
-    if (audio) args.push('-map', hasAudio ? '0:a:0' : '1:a:0', '-af', 'aresample=48000,apad,atrim=end_sample=' + (count * 48000 / fps), '-ac', '2', '-c:a', 'pcm_s16le')
-    // Silent whole takes keep the recorder's native MP4 time base. Let x264
-    // choose that same time base for cards and edits so they can still stream-copy.
-    if (audio) args.push('-video_track_timescale', String(fps * 1000))
-    args.push(join(scratch, name))
-    await runEncoder(args, { signal, duration: count / fps, onProgress: reportPart })
+    const video = encoder
+      ? [...x264Args(encoder), ...options, '-pix_fmt', 'yuv420p', '-g', String(fps * 2),
+          '-color_range', 'tv', '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709']
+      : ['-c:v', 'copy']
+    await runEncoder(['-v', 'error', ...input, '-map', '0:v:0', '-frames:v', String(count), ...video, join(scratch, name)],
+      { signal, duration: count / fps, onProgress: reportPart })
     return name
+  }
+
+  // The movie's sound: for each edit, its take's own where its frames are kept, placed by its timestamps, and silence
+  // elsewhere, cut to the exact number of samples. One concat list joins them, so AAC encoder priming occurs only
+  // once, every scene keeps its place, and the final encode reads the sound as one input however many scenes there
+  // are.
+  async function soundtrack() {
+    const files = []
+    for (const { take, edit } of selected) {
+      for (const { kind, from, startFrame, endFrame } of edit.parts) {
+        const name = 'sound-' + files.length + '.wav', samples = (endFrame - startFrame) * 48000 / fps
+        const source = kind === 'take' && take.audio
+          ? [...(from ? ['-ss', String(from / fps)] : []), '-i', take.output, '-map', '0:a:0', '-af', `aresample=async=1:first_pts=0,${STEREO},apad,atrim=end_sample=${samples}`]
+          : ['-filter_complex', `anullsrc=r=48000:cl=stereo,atrim=end_sample=${samples}`]
+        await runCommand('ffmpeg', ['-v', 'error', ...source, '-c:a', 'pcm_s16le', join(scratch, name)], { signal })
+        files.push(`file '${name}'`)
+      }
+    }
+    await writeFile(join(scratch, 'sound.txt'), files.join('\n') + '\n')
+    return ['-f', 'concat', '-i', 'sound.txt']
   }
 }
 
 // The concat demuxer copies one codec header into the MP4 and offsets decode timestamps
 // in the first stream's time base. Tiny edits can have a different initial delay even
 // with identical encoder settings. Compare the actual first packet as well as the header.
-async function joinParts(parts, { fps, audio, scratch, masterEncoder, signal }) {
+async function joinPictures(parts, { fps, scratch, masterEncoder, signal }) {
   let first
   let compatible = true
   const paths = new Set(parts.map(part => part.path))
@@ -279,7 +300,6 @@ async function joinParts(parts, { fps, audio, scratch, masterEncoder, signal }) 
     }
     first = stdout
   }
-  const metadata = ['-f', 'ffmetadata', '-i', 'chapters.txt']
   if (compatible) {
     // Only local filesystem paths go in the list. Quote apostrophes using ffconcat syntax.
     // ffconcat reads durations in microseconds. Round cumulative boundaries so
@@ -290,19 +310,14 @@ async function joinParts(parts, { fps, audio, scratch, masterEncoder, signal }) 
       return "file '" + name.replaceAll("'", "'\\''") + "'\nduration " + ((micros(endFrame) - micros(startFrame)) / 1_000_000).toFixed(6)
     })
     await writeFile(join(scratch, 'parts.txt'), files.join('\n') + '\n')
-    return ['-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i', 'parts.txt',
-      ...metadata, '-map', '0:v:0', ...(audio ? ['-map', '0:a:0'] : []), '-map_chapters', '1', '-c:v', 'copy']
+    return { inputs: ['-f', 'concat', '-safe', '0', '-protocol_whitelist', 'file', '-i', 'parts.txt'], inputCount: 1,
+      filters: [], map: '0:v:0', codec: ['-c:v', 'copy'] }
   }
 
-  // Decode each part with its own header. Rebuild video timestamps from frame numbers
-  // and keep audio on its own sample clock so AAC priming occurs only in the final mux.
-  const inputs = parts.flatMap(({ path }) => ['-threads:v', '1', '-i', path])
+  // Decode each part with its own header, and rebuild video timestamps from frame numbers.
   const filters = parts.map((_, i) => `[${i}:v:0]setsar=1,setpts=PTS-STARTPTS[v${i}]`)
-  const video = parts.map((_, i) => `[v${i}]`).join('')
-  filters.push(video + `concat=n=${parts.length}:v=1:a=0,setpts=N/(${fps}*TB)[video]`)
-  if (audio) filters.push(parts.map((_, i) => `[${i}:a:0]`).join('') + `concat=n=${parts.length}:v=0:a=1[sound]`)
-  return [...inputs, ...metadata, '-filter_complex_threads', '1', '-filter_complex', filters.join(';'),
-    '-map', '[video]', ...(audio ? ['-map', '[sound]'] : []), '-map_chapters', String(parts.length),
-    '-r', String(fps), ...x264Args(masterEncoder), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
-    '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv']
+  filters.push(parts.map((_, i) => `[v${i}]`).join('') + `concat=n=${parts.length}:v=1:a=0,setpts=N/(${fps}*TB)[video]`)
+  return { inputs: parts.flatMap(({ path }) => ['-threads:v', '1', '-i', path]), inputCount: parts.length, filters, map: '[video]',
+    codec: ['-r', String(fps), ...x264Args(masterEncoder), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
+      '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'] }
 }

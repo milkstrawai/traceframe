@@ -7,6 +7,8 @@ import { promisify } from 'node:util'
 import { TraceframeError } from './errors.mjs'
 
 const execFileAsync = promisify(execFile)
+// Sound as Traceframe mixes and joins it.
+export const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
 
 export async function probeFfmpeg({ audio = false, signal } = {}) {
   const version = await runCommand('ffmpeg', ['-version'], { signal })

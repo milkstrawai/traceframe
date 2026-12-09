@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
 import { easeOutCubicExpression } from './easing.mjs'
-import { verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
+import { STEREO, verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -15,7 +15,6 @@ const CLICK = { duration: 0.24, scaleStart: 0.7, scaleEnd: 1.25 }
 // fading over 0.2 seconds on either side. Audio already that quiet is left as it is, and nothing is turned up. Lines
 // less than a second apart share one dip, so the audio does not swell between them.
 const DUCK = { below: 18, fade: 0.2, join: 1 }
-const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
 
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
 export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [] }) {

@@ -8,6 +8,19 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { recordScenes } from '../src/index.mjs'
 import { runCommand } from '../src/ffmpeg.mjs'
 
+// Checks the pitch of a movie's sound for half a second from each given time. Silence counts as 0 Hz.
+async function assertTones(path, tones) {
+  const { stdout: pcm } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:a:0',
+    '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { encoding: 'buffer' })
+  for (const [second, frequency] of tones) {
+    let crossings = 0
+    for (let i = second * 8000; i < (second + 0.5) * 8000; i++) {
+      if (pcm.readInt16LE(2 * i) <= 0 && pcm.readInt16LE(2 * i + 2) > 0) crossings++
+    }
+    assert.ok(Math.abs(2 * crossings - frequency) <= 2, 'expected ' + frequency + ' Hz at ' + second + ' s')
+  }
+}
+
 test('retakes one chapter, preserves two recordings, and rebuilds title, audio and chapter times', { timeout: 90_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe scene-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -16,7 +29,8 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   await writeFile(join(dir, 'flow.mjs'), flow)
   await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=700:duration=1', join(dir, 'tone.wav')])
   const manifest = join(dir, 'scenes.json')
-  const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id, record: { url: 'demo.html', flow: 'flow.mjs' } }))
+  // FFmpeg's chapter metadata needs a backslash before these characters.
+  const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id + ' \\ a;b=c', record: { url: 'demo.html', flow: 'flow.mjs' } }))
   scenes[1].record.url = join(dir, 'demo.html')
   scenes[1].record.audio = { path: 'tone.wav' }
   const project = { defaults: { preset: 'draft', viewportWidth: 240, viewportHeight: 160 }, scenes }
@@ -135,15 +149,7 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
     '-vf', 'freezedetect=n=-45dB:d=0.8', '-an', '-f', 'null', '-'])
   const freeze = stderr.match(/freeze_start: ([\d.]+)/)
   assert.ok(freeze && Math.abs(Number(freeze[1]) - 2) < 0.1, 'the last second shows the held result')
-  const { stdout: pcm } = await runCommand('ffmpeg', ['-v', 'error', '-i', result.output, '-map', '0:a:0',
-    '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { encoding: 'buffer' })
-  for (const [second, frequency] of [[0.25, 440], [1.25, 880], [2.25, 0]]) {
-    let crossings = 0
-    for (let i = second * 8000; i < (second + 0.5) * 8000; i++) {
-      if (pcm.readInt16LE(2 * i) <= 0 && pcm.readInt16LE(2 * i + 2) > 0) crossings++
-    }
-    assert.ok(Math.abs(2 * crossings - frequency) <= 2, 'expected ' + frequency + ' Hz at ' + second + ' s')
-  }
+  await assertTones(result.output, [[0.25, 440], [1.25, 880], [2.25, 0]])
   const alias = join(dir, 'alias')
   await symlink(dir, alias, 'junction')
   const original = await readFile(input)
@@ -152,6 +158,25 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
   scene.cuts = [[2.2, 2.4]]
   await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
   await assert.rejects(recordScenes({ manifest }), /splits a narration line/)
+})
+
+test("places a take's sound by its timestamps, with silence where it has none", async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-short-sound-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  // Six seconds of pictures with sound from 1 to 3 seconds, as an MP4 from elsewhere can have.
+  const input = join(dir, 'take.mp4')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=6',
+    '-itsoffset', '1', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2', '-c:v', 'libx264', '-c:a', 'aac', input])
+  await writeFile(join(dir, 'take.json'), JSON.stringify({ output: input, width: 160, height: 120, fps: 30, duration: 6, audio: true }))
+  const manifest = join(dir, 'project.json')
+  await writeFile(manifest, JSON.stringify({ scenes: [{ id: 'cut', title: 'Cut', take: 'take.json', cuts: [[3, 4]] },
+    { id: 'whole', title: 'Whole', take: 'take.json' }] }))
+  const result = await recordScenes({ manifest })
+  assert.equal(result.duration, 11)
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=duration',
+    '-of', 'csv=p=0', result.output])
+  assert.ok(Math.abs(Number(stdout) - 11) < 0.05, 'sound lasts ' + stdout.trim() + ' s')
+  await assertTones(result.output, [[0.25, 0], [1.5, 440], [4, 0], [5.25, 0], [6.5, 440], [9, 0]])
 })
 
 test('joins mixed encoder delays and single-frame edits on the frame clock', async t => {
