@@ -329,7 +329,7 @@ A stalled storage device can delay flushing and cancellation. A second Ctrl-C fo
 
 ## Capture quality and performance
 
-The cursor and click pulses are always drawn at the full frame rate. Chromium may capture page changes, such as scrolling and animations, at a lower rate at 2560×1600, depending on the machine. The video repeats the last page frame until the next one arrives. If the workload cannot sustain the desired cadence, increasing the encoded FPS repeats existing frames.
+The cursor and click pulses are always drawn at the full frame rate. All overlays, including captions, are drawn in the video's own 4:2:0 color format, which places each on the nearest even pixel. Chromium may capture page changes, such as scrolling and animations, at a lower rate at 2560×1600, depending on the machine. The video repeats the last page frame until the next one arrives. If the workload cannot sustain the desired cadence, increasing the encoded FPS repeats existing frames.
 
 On a slower machine, smaller dimensions help most, so choose them explicitly if that tradeoff suits your recording: `--scale 1` leaves Chromium a quarter of the pixels to capture. In full-screen 4K60 video tests on a 2017 4-core laptop with GPU rendering, it saved about 60 distinct pictures per second, against 24–30 at scale 2. A lower encoded FPS shortens export but does not reduce capture work, and on a machine that cannot keep up, 60 FPS saves more distinct pictures than 30. Traceframe preserves your requested resolution and quality.
 
