@@ -511,9 +511,9 @@ test('scroll measurement starts once the target exists and does not judge an ins
 test('a scroll the page cannot paint at the output rate is reported as choppy', async (t) => {
   const warnings = t.mock.method(console, 'error', () => {})
   await withPage(async ({ page, options }) => {
-    // A fixed background makes Chromium paint each scroll step on the main thread, which is kept busy for
-    // 50 ms of every frame, so at most about 20 new pictures a second can appear.
-    await page.setContent(`<body style="height:6000px;background:linear-gradient(red, blue) fixed">
+    // The page keeps its main thread busy for 50 ms of every frame, so the timed scroll moves at most about 20 times
+    // a second. Stripes make every step a new picture: behind a fixed background, nothing visibly moved on macOS.
+    await page.setContent(`<body style="height:6000px;background:repeating-linear-gradient(red, blue 19px)">
       <h1 style="margin-top:5000px">Result</h1>
       <script>requestAnimationFrame(function busy() { const until = performance.now() + 50; while (performance.now() < until); requestAnimationFrame(busy) })</script></body>`)
     const result = await recordPage({ ...options, fps: 60, flow: async ({ scroll }) => scroll(page.getByRole('heading'), { duration: 1.5 }) })
