@@ -4,7 +4,7 @@ Traceframe records a scripted Chromium flow and renders an MP4 with a smooth cur
 
 Browser capture is silent by default. A flow can [narrate itself](#add-a-voice-over) with a local text-to-speech model, and you can add an [external audio file](#add-audio) with explicit timing, such as a recording of the page's sound; tab audio and microphones are not captured automatically.
 
-https://github.com/user-attachments/assets/38e02cd5-a9ba-4f3c-938c-159955353141
+https://github.com/user-attachments/assets/c9799dc4-f667-4f71-a7bf-49c76d9c0daf
 
 ## Prerequisites
 
@@ -371,13 +371,11 @@ SSD wear is usually a minor concern for occasional recordings; no special storag
 
 ## Sample output
 
-The committed sample is generated from the [repository's fixture flow](examples/fixture-flow.mjs) with the `standard` preset (2560×1600 at 60 FPS) and is about 12 seconds long:
+The video at the top is a narrated walkthrough of a made-up reports app, recorded in three scenes with the `standard` preset (2560×1600 at 60 FPS) and about 44 seconds long. It shows clicks timed to the spoken words, typing, captions placed clear of the result, timed scrolls, title cards between scenes, and a cut that removes most of a slow step's wait. The page, its synthetic data, the flows and the [scene manifest](examples/sample-video/scenes.json) are in `examples/sample-video/`.
 
-[Download the sample video](https://github.com/milkstrawai/traceframe/blob/main/examples/sample-output.mp4)
+The cursor and click-pulse artwork and the icons on the fixture and sample pages were made for Traceframe and are distributed under this repository's MIT license.
 
-The cursor and click-pulse artwork and the fixture page's icons were made for Traceframe and are distributed under this repository's MIT license.
-
-The fixture page uses the [Inter](https://github.com/rsms/inter) font, included under the SIL Open Font License in `examples/fonts/OFL.txt`.
+The fixture and sample pages use the [Inter](https://github.com/rsms/inter) font, included under the SIL Open Font License in `examples/fonts/OFL.txt`.
 
 ## Development
 
@@ -393,8 +391,10 @@ To release, set the version in `package.json` and `package-lock.json`, push all 
 
 After editing an SVG in `src/assets`, run `npm run build:assets` to rebuild its 1× and 2× PNGs.
 
-To re-record the committed sample:
+To re-record the sample video:
 
 ```sh
-npx traceframe record --url "file://$PWD/examples/fixture.html" --flow ./examples/fixture-flow.mjs --out ./examples/sample-output.mp4
+node src/cli.mjs scenes examples/sample-video/scenes.json
 ```
+
+It is saved as `examples/sample-video/.traceframe/sample.mp4`, which Git ignores. Saved takes are reused until a flow or its recording settings change, so after editing only `reports.html`, or to record with a newer Traceframe, change `appBuild` in the manifest. The README plays a copy uploaded to the [v0.11.0 release notes](https://github.com/milkstrawai/traceframe/releases/tag/v0.11.0). To replace it, upload the new recording to a release's notes and update the link at the top of this file.

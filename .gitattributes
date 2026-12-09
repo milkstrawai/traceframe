@@ -6,7 +6,6 @@ test/** linguist-generated
 package-lock.json linguist-generated
 src/assets/*-1x.png linguist-generated
 src/assets/*-2x.png linguist-generated
-examples/sample-output.mp4 linguist-generated
 
 # The bundled Inter font is third-party.
 examples/fonts/** linguist-vendored

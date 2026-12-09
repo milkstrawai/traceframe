@@ -1,0 +1,13 @@
+{
+  "directory": ".traceframe/takes",
+  "output": ".traceframe/sample.mp4",
+  "defaults": { "preset": "standard", "appBuild": "sample-1" },
+  "scenes": [
+    { "id": "create", "title": "Create a report", "cuts": [["building", "ready"]],
+      "record": { "url": "./reports.html", "flow": "./create.mjs" } },
+    { "id": "teams", "title": "Compare the teams", "card": {},
+      "record": { "url": "./reports.html", "flow": "./teams.mjs" } },
+    { "id": "share", "title": "Share the report", "card": {},
+      "record": { "url": "./reports.html", "flow": "./share.mjs" } }
+  ]
+}

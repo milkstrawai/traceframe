@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Reports · Example workspace</title>
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url('../fonts/inter-variable.woff2') format('woff2');
+        font-weight: 100 900;
+        font-display: block;
+      }
+
+      :root {
+        color-scheme: light;
+        --accent: oklch(67% 0.21 34.635);
+        --accent-hover: color-mix(in srgb, oklch(15% 0 0) 10%, var(--accent));
+        --success: oklch(52.7% 0.154 150.069);
+        --danger: oklch(55% 0.19 25);
+        --bg: #fff;
+        --bg-subtle: oklch(98% 0 0);
+        --bg-hover: oklch(95% 0 0);
+        --overlay: color-mix(in oklab, #000 45%, transparent);
+        --text: oklch(15% 0 0);
+        --text-muted: oklch(45% 0 0);
+        --text-soft: oklch(35% 0 0);
+        --icon-muted: oklch(55% 0 0);
+        --border: color-mix(in oklab, oklch(15% 0 0) 10%, transparent);
+        --divider: color-mix(in oklab, oklch(15% 0 0) 6%, transparent);
+        --grid: color-mix(in oklab, oklch(15% 0 0) 7%, transparent);
+        --shine: linear-gradient(color-mix(in oklab, #fff 10%, transparent), transparent);
+        --shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 0 0 1px var(--border);
+        --shadow-lift: 0 8px 20px -6px rgb(0 0 0 / 0.12), 0 0 0 1px var(--border);
+        --shadow-dialog: 0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1), 0 0 0 1px var(--border);
+        --ease-out-quint: cubic-bezier(0.23, 1, 0.32, 1);
+        --ease-out-expo: cubic-bezier(0.19, 1, 0.22, 1);
+      }
+
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      button, input { border: 0; background: none; color: inherit; font: inherit; }
+      button { cursor: pointer; }
+      ul { list-style: none; }
+      svg { display: block; }
+      .icon { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      [hidden] { display: none !important; }
+
+      body {
+        display: grid;
+        grid-template-columns: 240px 1fr;
+        min-height: 100vh;
+        background-color: var(--bg);
+        color: var(--text);
+        font: 16px/1.5 Inter, system-ui, sans-serif;
+        font-feature-settings: 'liga' 1, 'calt' 1, 'tnum' 1;
+        -webkit-font-smoothing: antialiased;
+      }
+
+      /* Buttons */
+      .button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 8px 18px; border-radius: 9999px; font-weight: 500; font-size: 0.875rem; line-height: 1.25rem; white-space: nowrap; transition: background-color 120ms var(--ease-out-quint), scale 150ms ease-out, opacity 150ms; }
+      .button:active:not(:disabled) { scale: 0.97; }
+      .button:disabled { opacity: 0.45; cursor: default; }
+      .button svg { width: 16px; height: 16px; }
+      .button-primary { background-color: var(--accent); background-image: var(--shine); color: #fff; }
+      .button-primary:hover:not(:disabled) { background-color: var(--accent-hover); }
+      .button-plain { color: var(--text-soft); }
+      .button-plain:hover { background-color: var(--bg-hover); }
+      .button-outline { box-shadow: inset 0 0 0 1px var(--border); color: var(--text); }
+      .button-outline:hover { background-color: var(--bg-hover); }
+
+      /* Sidebar */
+      .sidebar { position: sticky; top: 0; display: flex; height: 100vh; flex-direction: column; gap: 16px; padding: 16px; background-color: var(--bg-subtle); }
+      .wordmark { display: flex; align-items: center; gap: 10px; padding: 8px; font-size: 17px; font-weight: 700; letter-spacing: -0.03em; }
+      .wordmark::before { width: 18px; height: 18px; border: 2px solid currentColor; border-radius: 5px; background: radial-gradient(circle, var(--accent) 3px, transparent 3.5px); content: ''; }
+      .nav-link { display: flex; min-height: 32px; align-items: center; gap: 8px; padding: 4px 8px; border-radius: 8px; color: var(--text-soft); font-size: 0.875rem; line-height: 1.25rem; font-weight: 500; text-decoration: none; }
+      .nav-link:hover, .nav-link[aria-current='page'] { background-color: var(--bg-hover); }
+      .nav-link[aria-current='page'] { color: var(--text); }
+      .nav-link svg { width: 20px; height: 20px; }
+      .sidebar li + li { margin-block-start: 2px; }
+
+      /* Page */
+      main { width: 100%; max-width: 1000px; padding: 56px 56px 96px; }
+      .page-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; margin-block-end: 32px; }
+      .crumb { margin-block-end: 6px; color: var(--text-muted); font-size: 0.8125rem; font-weight: 500; }
+      h1 { font-size: 1.625rem; line-height: 2rem; font-weight: 600; letter-spacing: -0.025em; }
+      .page-header p { margin-block-start: 4px; color: var(--text-muted); font-size: 0.875rem; line-height: 1.25rem; }
+      h2 { margin-block-end: 14px; font-size: 1rem; line-height: 1.5rem; font-weight: 600; letter-spacing: -0.01em; scroll-margin-top: 40px; }
+      section + section { margin-block-start: 40px; }
+      .card { border-radius: 12px; background-color: var(--bg); box-shadow: var(--shadow-card); }
+
+      /* Report list */
+      .report-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+      .report-card { display: flex; flex-direction: column; gap: 14px; padding: 20px; transition: box-shadow 160ms var(--ease-out-quint), translate 160ms var(--ease-out-quint); }
+      .report-card:hover { box-shadow: var(--shadow-lift); translate: 0 -2px; }
+      .report-card h3 { font-size: 0.9375rem; font-weight: 600; }
+      .report-card .meta { color: var(--text-muted); font-size: 0.8125rem; }
+      .report-card .figure { display: flex; align-items: end; justify-content: space-between; gap: 16px; }
+      .report-card .value { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.02em; }
+      .spark { width: 160px; height: 44px; overflow: visible; }
+      .spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+      .spark .area { fill: color-mix(in oklab, var(--accent) 12%, transparent); stroke: none; }
+      .delta { display: inline-flex; align-items: center; gap: 2px; font-size: 0.8125rem; font-weight: 600; }
+      .delta.up { color: var(--success); }
+      .delta.down { color: var(--danger); }
+
+      /* Building state */
+      .building { display: grid; place-items: center; gap: 14px; height: 520px; color: var(--text-muted); font-size: 0.9375rem; text-align: center; }
+      .building .spinner { width: 28px; height: 28px; border-width: 2.5px; }
+      .spinner { box-sizing: border-box; width: 16px; height: 16px; border: 1.5px solid color-mix(in oklab, currentColor 25%, transparent); border-top-color: var(--accent); border-radius: 50%; animation: spin 0.9s linear infinite; }
+      @keyframes spin { to { rotate: 360deg; } }
+
+      /* Report */
+      .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+      .stat { padding: 18px 20px; }
+      .stat dt { color: var(--text-muted); font-size: 0.8125rem; font-weight: 500; }
+      .stat dd { display: flex; align-items: baseline; gap: 10px; margin-block-start: 4px; font-size: 1.625rem; font-weight: 600; letter-spacing: -0.02em; }
+      .chart { margin-block-start: 16px; padding: 20px 24px 16px; }
+      .chart-head { display: flex; align-items: baseline; justify-content: space-between; margin-block-end: 18px; }
+      .chart-head h2 { margin: 0; }
+      .chart-head span { color: var(--text-muted); font-size: 0.8125rem; }
+      .plot { position: relative; height: 220px; }
+      .plot .lines { position: absolute; inset: 0 0 0 36px; display: flex; flex-direction: column; justify-content: space-between; }
+      .plot .lines div { border-block-start: 1px dashed var(--grid); }
+      .plot .ticks { position: absolute; inset: -8px auto -8px 0; display: flex; width: 30px; flex-direction: column; justify-content: space-between; color: var(--text-muted); font-size: 0.6875rem; text-align: right; }
+      .bars { position: absolute; inset: 0 0 0 36px; display: flex; align-items: end; gap: 6px; padding-inline: 4px; }
+      .bar { flex: 1; border-radius: 4px 4px 0 0; background-color: var(--accent); transform-origin: bottom; }
+      .bar.weekend { background-color: color-mix(in oklab, var(--accent) 45%, #fff); }
+      .animate .bar { animation: grow 700ms var(--ease-out-expo) backwards; }
+      @keyframes grow { from { scale: 1 0; } }
+      .axis { display: flex; justify-content: space-between; margin: 8px 0 0 40px; color: var(--text-muted); font-size: 0.6875rem; }
+
+      .team-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+      .team { display: flex; flex-direction: column; gap: 10px; padding: 18px 20px; transition: box-shadow 160ms var(--ease-out-quint), translate 160ms var(--ease-out-quint); }
+      .team:hover { box-shadow: var(--shadow-lift), 0 0 0 2px var(--accent); translate: 0 -2px; }
+      .team header { display: flex; align-items: center; justify-content: space-between; }
+      .team h3 { font-size: 0.9375rem; font-weight: 600; }
+      .team .count { font-size: 1.375rem; font-weight: 600; letter-spacing: -0.02em; }
+      .team .spark { width: 100%; height: 40px; }
+
+      table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
+      th { padding: 12px 20px; border-block-end: 1px solid var(--divider); color: var(--text-muted); font-size: 0.8125rem; font-weight: 500; text-align: left; }
+      td { padding: 13px 20px; }
+      tr + tr td { border-block-start: 1px solid var(--divider); }
+      td.number, th.number { text-align: right; }
+      .share-bar { width: 140px; height: 6px; overflow: hidden; border-radius: 3px; background-color: var(--bg-hover); }
+      .share-bar div { height: 100%; border-radius: 3px; background-color: var(--accent); }
+
+      /* Dialogs */
+      .backdrop { position: fixed; inset: 0; background-color: var(--overlay); animation: fade 200ms var(--ease-out-expo); }
+      .viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
+      .dialog { width: 100%; max-width: 480px; padding: 28px; border-radius: 14px; background-color: var(--bg); box-shadow: var(--shadow-dialog); animation: pop 220ms var(--ease-out-expo); }
+      .dialog h2 { margin-block-end: 4px; font-size: 1.125rem; }
+      .dialog > p { color: var(--text-muted); font-size: 0.875rem; }
+      .field-label { display: block; margin: 20px 0 6px; font-size: 0.8125rem; font-weight: 500; }
+      .input { width: 100%; min-height: 40px; padding: 8px 12px; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--border); font-size: 0.9375rem; outline: none; transition: box-shadow 120ms; }
+      .input:focus { box-shadow: inset 0 0 0 1px var(--accent), 0 0 0 3px color-mix(in oklab, var(--accent) 22%, transparent); }
+      .segmented { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px; border-radius: 10px; background-color: var(--bg-hover); }
+      .segmented button { min-height: 32px; border-radius: 7px; color: var(--text-soft); font-size: 0.875rem; font-weight: 500; transition: background-color 150ms, box-shadow 150ms; }
+      .segmented button[aria-checked='true'] { background-color: var(--bg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px var(--border); color: var(--text); }
+      .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-block-start: 28px; }
+      .link-row { display: flex; gap: 8px; margin-block-start: 20px; }
+      .link-row .input { flex: 1; color: var(--text-soft); font-size: 0.875rem; }
+      .copy { min-width: 112px; }
+      @keyframes fade { from { opacity: 0; } }
+      @keyframes pop { from { opacity: 0; scale: 0.96; } }
+
+      .toast { position: fixed; top: 24px; left: calc(50% + 120px); display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-radius: 9999px; background-color: oklch(22% 0 0); color: #fff; font-size: 0.875rem; font-weight: 500; box-shadow: 0 10px 24px -6px rgb(0 0 0 / 0.3); translate: -50% 0; animation: drop 320ms var(--ease-out-expo); }
+      .toast svg { width: 16px; height: 16px; color: oklch(80% 0.15 150); }
+      @keyframes drop { from { opacity: 0; translate: -50% -16px; } }
+    </style>
+  </head>
+  <body>
+    <svg hidden>
+      <symbol id="grid" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></symbol>
+      <symbol id="chart" viewBox="0 0 24 24"><path d="M5 19V11M10 19V5M15 19v-6M20 19V9"/></symbol>
+      <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><path d="M15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.2c1.6.7 2.6 2.4 3 4.8"/></symbol>
+      <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+      <symbol id="share-icon" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
+      <symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+    </svg>
+
+    <aside class="sidebar">
+      <div class="wordmark">workspace</div>
+      <nav aria-label="Main">
+        <ul>
+          <li><a class="nav-link" href="#"><svg class="icon" aria-hidden="true"><use href="#grid"/></svg>Overview</a></li>
+          <li><a class="nav-link" href="#" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#chart"/></svg>Reports</a></li>
+          <li><a class="nav-link" href="#"><svg class="icon" aria-hidden="true"><use href="#people"/></svg>Members</a></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <main id="main"></main>
+    <div id="layer"></div>
+
+    <template id="list-view">
+      <header class="page-header">
+        <div>
+          <h1>Reports</h1>
+          <p>Numbers for every team, updated each hour.</p>
+        </div>
+        <button id="new-report" class="button button-primary" type="button"><svg class="icon" aria-hidden="true"><use href="#plus"/></svg>New report</button>
+      </header>
+      <section aria-labelledby="saved-label">
+        <h2 id="saved-label">Saved reports</h2>
+        <div class="report-grid" id="saved"></div>
+      </section>
+    </template>
+
+    <template id="new-dialog">
+      <div class="backdrop"></div>
+      <div class="viewport">
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="new-title">
+          <h2 id="new-title">New report</h2>
+          <p>Choose a name and the period to count.</p>
+          <label class="field-label" for="report-name">Name</label>
+          <input id="report-name" class="input" autocomplete="off" spellcheck="false">
+          <span class="field-label" id="period-label">Period</span>
+          <div class="segmented" role="radiogroup" aria-labelledby="period-label">
+            <button type="button" role="radio" aria-checked="true">7 days</button>
+            <button type="button" role="radio" aria-checked="false">30 days</button>
+            <button type="button" role="radio" aria-checked="false">90 days</button>
+          </div>
+          <div class="dialog-actions">
+            <button class="button button-plain" type="button" data-close>Cancel</button>
+            <button id="create" class="button button-primary" type="button" disabled>Create</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <template id="share-dialog">
+      <div class="backdrop"></div>
+      <div class="viewport">
+        <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="share-title">
+          <h2 id="share-title">Share report</h2>
+          <p>Anyone in the workspace can open this link.</p>
+          <div class="link-row">
+            <input class="input" aria-label="Report link" readonly value="https://example.com/r/monthly-sign-ups">
+            <button class="button button-primary copy" type="button">Copy link</button>
+          </div>
+          <div class="dialog-actions">
+            <button class="button button-plain" type="button" data-close>Done</button>
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <script>
+      // Synthetic numbers: a fixed pseudo-random series, so every take shows the same report.
+      let seed = 7
+      const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
+      const series = (length, base, trend, swing) => Array.from({ length }, (_, day) => Math.round(base + trend * day + swing * (random() - 0.5)))
+      const days = Array.from({ length: 30 }, (_, day) => {
+        const weekend = day % 7 === 5 || day % 7 === 6
+        return { weekend, value: Math.round((weekend ? 92 : 150) + day * 2.1 + 34 * (random() - 0.5)) }
+      })
+      const total = days.reduce((sum, day) => sum + day.value, 0)
+      const saved = [
+        { name: 'Weekly revenue', value: '$48,210', delta: 6, updated: 'Updated 12 minutes ago', points: series(14, 40, 1.2, 16) },
+        { name: 'Support tickets', value: '312', delta: -9, updated: 'Updated 40 minutes ago', points: series(14, 60, -1.4, 14) },
+        { name: 'Trial conversions', value: '18.4%', delta: 3, updated: 'Updated 1 hour ago', points: series(14, 30, 0.6, 12) },
+        { name: 'Active projects', value: '1,264', delta: 11, updated: 'Updated 2 hours ago', points: series(14, 30, 1.8, 10) },
+      ]
+      // Splits the month's total by share, so the teams and the sources each add up to it.
+      const split = shares => {
+        const counts = shares.map(share => Math.round(total * share))
+        counts[0] += total - counts.reduce((sum, count) => sum + count, 0)
+        return counts
+      }
+      const teams = [
+        { name: 'Platform', share: 0.24, delta: 31, trend: 2.6 },
+        { name: 'Growth', share: 0.21, delta: 8, trend: 0.8 },
+        { name: 'Design', share: 0.17, delta: 12, trend: 1.1 },
+        { name: 'Mobile', share: 0.15, delta: 15, trend: 1.4 },
+        { name: 'Support', share: 0.12, delta: -3, trend: -0.4 },
+        { name: 'Data', share: 0.11, delta: 5, trend: 0.5 },
+      ]
+      split(teams.map(team => team.share)).forEach((count, index) => { teams[index].count = count })
+      const sourceNames = ['Organic search', 'Referrals', 'Newsletter', 'Partners', 'Social', 'Events', 'Paid search', 'Direct']
+      const sourceCounts = split([0.29, 0.2, 0.15, 0.11, 0.1, 0.07, 0.05, 0.03])
+      const sources = sourceNames.map((name, index) => [name, sourceCounts[index]])
+      const format = new Intl.NumberFormat('en-US')
+      const main = document.getElementById('main')
+      const layer = document.getElementById('layer')
+
+      function spark(points, label) {
+        const max = Math.max(...points), min = Math.min(...points)
+        const coords = points.map((point, index) => `${(index / (points.length - 1)) * 100},${36 - ((point - min) / (max - min || 1)) * 32}`)
+        return `<svg class="spark" viewBox="0 0 100 40" preserveAspectRatio="none" role="img" aria-label="${label}">
+          <polygon class="area" points="0,40 ${coords.join(' ')} 100,40"/><polyline points="${coords.join(' ')}"/></svg>`
+      }
+      function delta(value) {
+        return `<span class="delta ${value < 0 ? 'down' : 'up'}">${value < 0 ? '−' : '+'}${Math.abs(value)}%</span>`
+      }
+
+      function showList() {
+        main.replaceChildren(document.getElementById('list-view').content.cloneNode(true))
+        document.getElementById('saved').innerHTML = saved.map(report => `
+          <article class="card report-card" aria-label="${report.name}">
+            <div><h3>${report.name}</h3><div class="meta">${report.updated}</div></div>
+            <div class="figure"><div><div class="value">${report.value}</div>${delta(report.delta)}</div>${spark(report.points, report.name + ' trend')}</div>
+          </article>`).join('')
+        document.getElementById('new-report').addEventListener('click', openNewReport)
+      }
+
+      function openDialog(templateId) {
+        layer.replaceChildren(document.getElementById(templateId).content.cloneNode(true))
+        layer.querySelectorAll('[data-close]').forEach(button => button.addEventListener('click', closeDialog))
+        return layer.querySelector('.dialog')
+      }
+      function closeDialog() { layer.replaceChildren() }
+
+      function openNewReport() {
+        const dialog = openDialog('new-dialog')
+        const name = dialog.querySelector('#report-name')
+        const create = dialog.querySelector('#create')
+        name.addEventListener('input', () => { create.disabled = !name.value.trim() })
+        for (const option of dialog.querySelectorAll('[role=radio]')) {
+          option.addEventListener('click', () => dialog.querySelectorAll('[role=radio]').forEach(other => other.setAttribute('aria-checked', String(other === option))))
+        }
+        create.addEventListener('click', () => {
+          const title = name.value.trim()
+          const period = dialog.querySelector('[aria-checked=true]').textContent
+          closeDialog()
+          main.innerHTML = `<p class="crumb">Reports</p><h1>${title}</h1>
+            <div class="building" role="status"><div><div class="spinner" style="margin: 0 auto 14px"></div>Building your report…</div></div>`
+          // Stands in for a slow backend: the recorded flow marks this wait so the scene can cut it.
+          setTimeout(() => showReport({ title, period, animate: true }), 3200)
+        })
+        setTimeout(() => name.focus(), 0)
+      }
+
+      function showReport({ title = 'Monthly sign-ups', period = '30 days', animate = false } = {}) {
+        const peak = Math.ceil(Math.max(...days.map(day => day.value)) / 40) * 40
+        main.innerHTML = `
+          <header class="page-header">
+            <div><p class="crumb">Reports</p><h1>${title}</h1><p>Last ${period} · all teams</p></div>
+            <button id="share" class="button button-outline" type="button"><svg class="icon" aria-hidden="true"><use href="#share-icon"/></svg>Share</button>
+          </header>
+          <dl class="stats">
+            <div class="card stat"><dt>Sign-ups</dt><dd>${format.format(total)} ${delta(12)}</dd></div>
+            <div class="card stat"><dt>Active teams</dt><dd>38 ${delta(4)}</dd></div>
+            <div class="card stat"><dt>Conversion</dt><dd>3.4% ${delta(-1)}</dd></div>
+          </dl>
+          <figure class="card chart ${animate ? 'animate' : ''}" aria-label="Daily sign-ups chart">
+            <div class="chart-head"><h2>Daily sign-ups</h2><span>Weekends in a lighter shade</span></div>
+            <div class="plot">
+              <div class="ticks">${[4, 3, 2, 1, 0].map(step => `<span>${(peak / 4) * step}</span>`).join('')}</div>
+              <div class="lines">${'<div></div>'.repeat(5)}</div>
+              <div class="bars">${days.map((day, index) => `<div class="bar${day.weekend ? ' weekend' : ''}" style="height:${(day.value / peak) * 100}%; animation-delay:${index * 18}ms"></div>`).join('')}</div>
+            </div>
+            <div class="axis"><span>Nov 9</span><span>Nov 16</span><span>Nov 23</span><span>Nov 30</span><span>Dec 8</span></div>
+          </figure>
+          <section aria-labelledby="teams-label">
+            <h2 id="teams-label">By team</h2>
+            <div class="team-grid">${teams.map(team => `
+              <article class="card team" aria-label="${team.name}">
+                <header><h3>${team.name}</h3>${delta(team.delta)}</header>
+                <div class="count">${format.format(team.count)}</div>
+                ${spark(series(20, 40, team.trend, 14), team.name + ' trend')}
+              </article>`).join('')}
+            </div>
+          </section>
+          <section aria-labelledby="sources-label">
+            <h2 id="sources-label">Sources</h2>
+            <div class="card">
+              <table aria-labelledby="sources-label">
+                <thead><tr><th>Source</th><th class="number">Sign-ups</th><th>Share</th></tr></thead>
+                <tbody>${sources.map(([source, count]) => `
+                  <tr><td>${source}</td><td class="number">${format.format(count)}</td>
+                  <td><div class="share-bar"><div style="width:${(count / sources[0][1]) * 100}%"></div></div></td></tr>`).join('')}
+                </tbody>
+              </table>
+            </div>
+          </section>`
+        document.getElementById('share').addEventListener('click', openShare)
+      }
+
+      function openShare() {
+        const dialog = openDialog('share-dialog')
+        const copy = dialog.querySelector('.copy')
+        copy.addEventListener('click', () => {
+          copy.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#check"/></svg>Copied'
+          const toast = document.createElement('div')
+          toast.className = 'toast'
+          toast.setAttribute('role', 'status')
+          toast.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#check"/></svg>Link copied'
+          document.body.append(toast)
+        })
+      }
+
+      // Lets a scene start on the finished report without recording how it was made.
+      window.sample = { showReport }
+      showList()
+    </script>
+  </body>
+</html>
