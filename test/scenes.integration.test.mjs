@@ -6,7 +6,13 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { recordScenes } from '../src/index.mjs'
-import { runCommand } from '../src/ffmpeg.mjs'
+import { encoderOptions } from '../src/config.mjs'
+import { runCommand, x264Args } from '../src/ffmpeg.mjs'
+
+async function frameHashes(path) {
+  const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framehash', '-'])
+  return stdout.trim().split('\n').filter(line => !line.startsWith('#')).map(line => line.split(',').at(-1).trim())
+}
 
 // Checks the pitch of a movie's sound for half a second from each given time. Silence counts as 0 Hz.
 async function assertTones(path, tones) {
@@ -160,6 +166,31 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
   await assert.rejects(recordScenes({ manifest }), /splits a narration line/)
 })
 
+test('a cut copies whole groups of pictures from the take and encodes only the frames next to it', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-copy-cut-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  // A take encoded as Traceframe exports, with a keyframe every second. The tone is 440 Hz, 880 Hz through the cut
+  // and 660 Hz after it.
+  const input = join(dir, 'take.mp4')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=6',
+    '-f', 'lavfi', '-i', 'aevalsrc=0.3*sin(2*PI*if(lt(t\\,1.5)\\,440\\,if(lt(t\\,2)\\,880\\,660))*t):s=48000:d=6',
+    ...x264Args(encoderOptions({})), '-g', '30', '-sc_threshold', '0', '-pix_fmt', 'yuv420p',
+    '-vf', 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709', '-c:a', 'aac', input])
+  await writeFile(join(dir, 'take.json'), JSON.stringify({ output: input, width: 160, height: 120, fps: 30, duration: 6, audio: true }))
+  const manifest = join(dir, 'project.json')
+  await writeFile(manifest, JSON.stringify({ scenes: [{ id: 'demo', title: 'Demo', card: { duration: 1 }, take: 'take.json', cuts: [[1.5, 2]] }] }))
+  const result = await recordScenes({ manifest })
+  assert.equal(result.duration, 6.5)
+  const source = await frameHashes(input), output = (await frameHashes(result.output)).slice(30)
+  assert.equal(output.length, 165)
+  // After the title card, frames 0–29 and 60–179 of the take are its own pictures, copied. Only 30–44, from the
+  // last keyframe to the cut, were encoded again.
+  const copied = output.map((hash, frame) => hash === source[frame < 45 ? frame : frame + 15])
+  assert.deepEqual([copied.indexOf(false), copied.lastIndexOf(false), copied.filter(Boolean).length], [30, 44, 150])
+  await assertTones(result.output, [[0.25, 0], [1.9, 440], [2.6, 660], [5.9, 660]])
+  await runCommand('ffmpeg', ['-v', 'error', '-xerror', '-i', result.output, '-f', 'null', '-'])
+})
+
 test("places a take's sound by its timestamps, with silence where it has none", async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe-short-sound-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -250,10 +281,6 @@ test('stream copy stays on the frame clock across many fractional chapter durati
   const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
     '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', result.output])
   assert.deepEqual(JSON.parse(stdout).streams[0], { nb_frames: '600', avg_frame_rate: '60/1' })
-  async function frameHashes(path) {
-    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framehash', '-'])
-    return stdout.trim().split('\n').filter(line => !line.startsWith('#')).map(line => line.split(',').at(-1).trim())
-  }
   const source = await frameHashes(output)
   assert.deepEqual(await frameHashes(result.output), scenes.flatMap(() => source))
   // Two summaries can make different promises about one cached movie.

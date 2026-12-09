@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { planScene, titleCardSeconds } from '../src/scene-edits.mjs'
+import { copyPlan, copyPoints, planScene, titleCardSeconds } from '../src/scene-edits.mjs'
 
 test('a title card without a duration stays up for its reading time', () => {
   assert.equal(titleCardSeconds('Pay'), 2.5)
@@ -63,4 +63,34 @@ test('speech that ends or starts on a rounded frame tick survives a neighboring 
   assert.equal(planScene({ cuts: [[0.6, 1.6]] }, take, 0).lines[0].end, 0.6)
   take.lines = [{ start: 0.7 + 0.2, end: 1.5 }]
   assert.equal(planScene({ cuts: [[0.1, 0.89]] }, take, 0).lines[0].start, 0.1)
+})
+
+test('a take splits for copying only before a keyframe that everything earlier in decoding order is shown before', () => {
+  // Packets in decoding order: a number is the frame a packet shows, and `{ key }` a keyframe showing that frame.
+  const frames = (...list) => list.map(frame => (typeof frame === 'number' ? { frame } : { frame: frame.key, key: true }))
+  // x264's order: each group starts with its keyframe, and its later frames are decoded before the B-frames shown
+  // ahead of them.
+  assert.deepEqual(copyPoints(frames({ key: 0 }, 3, 1, 2, { key: 4 }, 7, 5, 6, { key: 8 }, 9), 10), [0, 4, 8, 10])
+  // In an open group, frames shown before the keyframe are decoded after it.
+  assert.deepEqual(copyPoints(frames({ key: 0 }, 1, { key: 4 }, 2, 3, 5), 6), [0, 6])
+  // Frames off the frame clock, a frame shown twice, or a count that does not fill the take, give nothing to copy.
+  assert.deepEqual(copyPoints(frames({ key: 0 }, 1, 2), 4), [])
+  assert.deepEqual(copyPoints(frames({ key: 0 }, NaN, 2), 3), [])
+  assert.deepEqual(copyPoints(frames({ key: 0 }, 2, 2, { key: 3 }, 1), 5), [])
+})
+
+test('a cut keeps whole groups of pictures to copy and encodes only the frames up to the nearest keyframe', () => {
+  const points = [0, 30, 60, 90]
+  assert.deepEqual(copyPlan(0, 45, points), [{ from: 0, to: 30, copy: true }, { from: 30, to: 45, copy: false }])
+  assert.deepEqual(copyPlan(40, 90, points), [{ from: 40, to: 60, copy: false }, { from: 60, to: 90, copy: true }])
+  assert.deepEqual(copyPlan(20, 70, points), [{ from: 20, to: 30, copy: false }, { from: 30, to: 60, copy: true }, { from: 60, to: 70, copy: false }])
+  // Under three frames, x264 starts a piece on a different decoding clock, so the next group is encoded with them.
+  assert.deepEqual(copyPlan(28, 90, points), [{ from: 28, to: 60, copy: false }, { from: 60, to: 90, copy: true }])
+  assert.deepEqual(copyPlan(0, 62, points), [{ from: 0, to: 30, copy: true }, { from: 30, to: 62, copy: false }])
+  assert.deepEqual(copyPlan(29, 90, [0, 30, 31, 60, 90]), [{ from: 29, to: 60, copy: false }, { from: 60, to: 90, copy: true }])
+  assert.deepEqual(copyPlan(0, 61, [0, 30, 59, 60]), [{ from: 0, to: 30, copy: true }, { from: 30, to: 61, copy: false }])
+  // Without a whole group to copy, every frame is encoded.
+  assert.deepEqual(copyPlan(29, 61, points), [{ from: 29, to: 61, copy: false }])
+  assert.deepEqual(copyPlan(5, 25, points), [{ from: 5, to: 25, copy: false }])
+  assert.deepEqual(copyPlan(5, 25, []), [{ from: 5, to: 25, copy: false }])
 })

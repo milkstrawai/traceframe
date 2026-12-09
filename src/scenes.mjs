@@ -12,7 +12,7 @@ import { encoderOptions } from './config.mjs'
 import { STEREO, checkVideo, probeVideo, runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
-import { checkScene as check, checkEdits, planScene } from './scene-edits.mjs'
+import { checkScene as check, checkEdits, copyPlan, copyPoints, planScene } from './scene-edits.mjs'
 
 async function json(path) {
   return JSON.parse(await readFile(path, 'utf8'))
@@ -196,6 +196,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
       const duration = (edit.endFrame - edit.firstFrame) / fps
       const report = at => onProgress && (seconds => onProgress({ phase: 'assembly', scene: scene.id,
         seconds: (at - edit.firstFrame) / fps + seconds, duration }))
+      let points
       for (const { kind, from, startFrame, endFrame } of edit.parts) {
         const count = endFrame - startFrame
         const whole = kind === 'take' && from === 0 && count === edit.total
@@ -220,8 +221,15 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
           parts.push({ path: take.output, startFrame, endFrame })
           progress?.(count / fps)
         } else {
-          const seek = from ? ['-ss', String(from / fps)] : []
-          parts.push({ startFrame, endFrame, path: await videoPart([...seek, '-i', take.output], count, whole ? undefined : encoder, report(startFrame)) })
+          // Copy the take's whole groups of pictures, and encode only the frames between a cut and the nearest one.
+          const pieces = whole ? [{ from, to: count, copy: true }]
+            : copyPlan(from, from + count, points ??= await probeCopyPoints(take.output, fps, edit.total, signal))
+          for (const piece of pieces) {
+            const start = startFrame + piece.from - from, length = piece.to - piece.from
+            const seek = piece.from ? ['-ss', String(piece.from / fps)] : []
+            parts.push({ path: await videoPart([...seek, '-i', take.output], length, piece.copy ? undefined : encoder, report(start)),
+              startFrame: start, endFrame: start + length })
+          }
         }
       }
       metadata.push('[CHAPTER]', 'TIMEBASE=1/' + fps, 'START=' + edit.firstFrame, 'END=' + edit.endFrame, 'title=' + scene.title.replace(/[\\;#=]/g, '\\$&'))
@@ -280,6 +288,18 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
     await writeFile(join(scratch, 'sound.txt'), files.join('\n') + '\n')
     return ['-f', 'concat', '-i', 'sound.txt']
   }
+}
+
+// Where a take's video can be split and copied, from each packet's frame number in decoding order. FFmpeg seeks
+// from the file's start time.
+async function probeCopyPoints(path, fps, total, signal) {
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries',
+    'format=start_time:packet=pts_time,flags', '-of', 'json=c=1', path], { signal, maxBuffer: Infinity })
+  const { format, packets } = JSON.parse(stdout)
+  return copyPoints(packets.map(({ pts_time: time, flags }) => {
+    const frame = (time - format.start_time) * fps
+    return { frame: Math.abs(frame - Math.round(frame)) < 1e-3 ? Math.round(frame) : NaN, key: flags.startsWith('K') }
+  }), total)
 }
 
 // The concat demuxer copies one codec header into the MP4 and offsets decode timestamps
