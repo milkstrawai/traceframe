@@ -4,6 +4,7 @@ import { createInterface } from 'node:readline'
 import { stat } from 'node:fs/promises'
 import { promisify } from 'node:util'
 
+import { DEFAULTS } from './config.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -56,7 +57,7 @@ export async function probeAudio(path, signal) {
   }
 }
 
-export function x264Args({ crf = 18, encoderPreset = 'fast', encoderThreads = 0 }) {
+export function x264Args({ crf = DEFAULTS.crf, encoderPreset = DEFAULTS.encoderPreset, encoderThreads = DEFAULTS.encoderThreads }) {
   return ['-c:v', 'libx264', '-preset', encoderPreset, '-crf', String(crf), '-threads:v', String(encoderThreads)]
 }
 

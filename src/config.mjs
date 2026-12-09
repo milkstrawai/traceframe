@@ -16,6 +16,10 @@ export const DEFAULTS = {
   flowTimeout: 120,
   output: 'traceframe.mp4',
   audioOffset: 0,
+  // x264 at veryfast and CRF 16 gives about the quality and file size of fast at CRF 18, in less time.
+  crf: 16,
+  encoderPreset: 'veryfast',
+  encoderThreads: 0,
 }
 // Browser and page setup that only record() does. recordPage() callers set up their own page, so it rejects these.
 const LAUNCH_OPTIONS = ['url', 'browser', 'gpu', 'storageState', 'readyTimeout', 'viewportWidth', 'viewportHeight', 'preset']
@@ -103,11 +107,11 @@ function recordingConfig(options, viewport, defaults) {
 }
 
 export function encoderOptions(options) {
-  const crf = options.crf ?? 18
+  const crf = options.crf ?? DEFAULTS.crf
   check(Number.isInteger(crf) && crf >= 0 && crf <= 51, 'Export CRF must be an integer from 0 to 51.')
-  const encoderPreset = options.encoderPreset ?? 'fast'
+  const encoderPreset = options.encoderPreset ?? DEFAULTS.encoderPreset
   check(['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow', 'placebo'].includes(encoderPreset), 'Unknown x264 encoder preset.')
-  const encoderThreads = options.encoderThreads ?? 0
+  const encoderThreads = options.encoderThreads ?? DEFAULTS.encoderThreads
   check(Number.isInteger(encoderThreads) && encoderThreads >= 0 && encoderThreads <= 256, 'Encoder threads must be an integer from 0 to 256.')
   return { crf, encoderPreset, encoderThreads }
 }

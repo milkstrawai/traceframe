@@ -89,6 +89,8 @@ async function recordFlow({ config, flow, signal, page }) {
       height: config.video.height,
       fps: config.video.fps,
       duration,
+      crf: config.crf,
+      encoderPreset: config.encoderPreset,
       startedAt: capture.startedAt,
       marks: trace.marks,
       ...(labels.length && { captions: labels.map(({ text, start, end }) => ({ text, start, end })) }),

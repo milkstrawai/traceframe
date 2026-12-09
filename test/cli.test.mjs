@@ -47,8 +47,8 @@ Options:
   --scale <1|2>                Device scale factor; the video is the viewport times this
   --fps <30|60>                Encoded frame rate
   --progress                   Report recording and export progress on stderr
-  --crf <0–51>                 x264 export quality (default: 18; lower is higher quality)
-  --encoder-preset <name>      x264 encoding speed (default: fast)
+  --crf <0–51>                 x264 export quality (default: 16; lower is higher quality)
+  --encoder-preset <name>      x264 encoding speed (default: veryfast)
   --encoder-threads <count>    x264 encoder threads (0 selects automatically)
   --capture-quality <1–100>    JPEG frame quality (default: 85); higher keeps more detail
   --capture-diagnostics        Include frame delivery cadence and gaps in the JSON summary

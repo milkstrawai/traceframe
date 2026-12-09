@@ -14,6 +14,9 @@ import { TraceframeError } from './errors.mjs'
 
 import { checkScene as check, checkEdits, copyPlan, copyPoints, planScene } from './scene-edits.mjs'
 
+// Summaries from Traceframe 0.12 and earlier leave out the x264 settings. Takes then used these unless told otherwise.
+const EARLIER_ENCODING = { crf: 18, encoderPreset: 'fast' }
+
 async function json(path) {
   return JSON.parse(await readFile(path, 'utf8'))
 }
@@ -62,8 +65,10 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
   for (const scene of scenes) {
     signal?.throwIfAborted()
     const settings = { ...project.defaults, ...scene.record }
-    const encoder = encoderOptions(settings)
     const take = scene.take ? await savedTake(resolve(root, scene.take)) : await selectTake(scene, settings)
+    // Title cards, holds and frames encoded next to a cut match the take, so the movie can copy them.
+    const encoder = encoderOptions({ ...settings, crf: take.crf ?? settings.crf ?? EARLIER_ENCODING.crf,
+      encoderPreset: take.encoderPreset ?? settings.encoderPreset ?? EARLIER_ENCODING.encoderPreset })
     check(resolve(take.output) !== output && (!destination || await realpath(take.output) !== destination), 'The assembled output must have a different path from each source take.')
     check(take.width > 0 && take.height > 0 && [30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
     if (selected.length) {

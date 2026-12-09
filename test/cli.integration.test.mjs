@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -104,5 +104,8 @@ test('CLI success remains a single JSON summary with empty stderr', { timeout: 3
     assert.equal(summary.diagnostics, undefined)
     assert.equal(summary.runDirectory, undefined)
     assert.ok(summary.graphics.hardwareAccelerated === true || summary.graphics.fallbackReason)
+    // The summary names the x264 settings, which x264 also records in the video.
+    assert.deepEqual([summary.crf, summary.encoderPreset], [16, 'veryfast'])
+    assert.match((await readFile(summary.output)).toString('latin1'), / crf=16\.0 /)
   })
 })
