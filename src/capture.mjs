@@ -182,7 +182,9 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     await stopCapture()
     const summary = stats.summary()
     const choppy = choppyScrolls(summary.scrolls, { fps: config.video.fps, scale: config.scale })
-    return { rawPath, trace, startedAt: clock, graphics, ...(choppy.length && { choppyScrolls: choppy }),
+    // Each new page picture's time in seconds from the first frame, and where it lies in the capture.
+    const pictures = capture.pictures.map(({ timestamp, ...picture }) => ({ at: (timestamp - clock) / 1000, ...picture }))
+    return { rawPath, trace, pictures, startedAt: clock, graphics, ...(choppy.length && { choppyScrolls: choppy }),
       ...(config.captureDiagnostics ? { captureStats: { ...summary, ...capture.stats } } : {}) }
   } catch (error) {
     failed = true

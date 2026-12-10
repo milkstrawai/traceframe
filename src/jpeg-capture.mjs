@@ -10,10 +10,13 @@ const MAX_BUFFER_BYTES = 64 * 1024 * 1024
 // same output frame when export resamples to a fixed frame rate.
 const TIMESTAMP_SCALE_NS = 1_000
 
+// `pictures` lists each saved picture that differs from the one before it: its Chromium timestamp in milliseconds, and
+// where its JPEG lies in the file.
 export function createJpegCapture(path, { width, height, fps, onError, onPicture }) {
   const output = createWriteStream(path)
   let error, origin, newest = -Infinity, last, bufferedBytes = 0, draining, closing
   const pending = []
+  const pictures = []
   const stats = { lateFrames: 0, overflowFrames: 0, maxBufferedBytes: 0, writeWaitMs: 0, maxWriteWaitMs: 0 }
   function fail(cause) {
     if (!error) { error = cause; onError(cause) }
@@ -21,15 +24,19 @@ export function createJpegCapture(path, { width, height, fps, onError, onPicture
   output.on('error', fail)
   const { bytes, durationOffset } = header(width, height, fps)
   output.write(bytes)
+  let position = bytes.length
 
   async function write(frame) {
     if (frame.timestamp < (last?.timestamp ?? origin)) { stats.lateFrames++; return }
     onPicture?.(frame, last)
+    const head = cluster(ticks(frame.timestamp - origin), frame.data.length)
+    if (!last?.data.equals(frame.data)) pictures.push({ timestamp: frame.timestamp, offset: position + head.length, length: frame.data.length })
+    position += head.length + frame.data.length
     const started = performance.now()
     try {
       await new Promise((resolve, reject) => {
         output.cork()
-        output.write(cluster(ticks(frame.timestamp - origin), frame.data.length))
+        output.write(head)
         output.write(frame.data, cause => cause ? reject(cause) : resolve())
         output.uncork()
       })
@@ -48,6 +55,7 @@ export function createJpegCapture(path, { width, height, fps, onError, onPicture
   }
   return {
     stats,
+    pictures,
     append(frame) {
       if (closing || error) return
       origin ??= frame.timestamp

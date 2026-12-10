@@ -65,6 +65,9 @@ export async function reviewTake({ summary, signal }) {
     if (error.code !== 'COMMAND_FAILED') throw error
     findings.push({ kind: 'decode-error', message: error.message })
   }
+  for (const [index, { start, end, pageUnchanged, scene }] of (take.lines ?? []).entries()) {
+    if (pageUnchanged) findings.push({ kind: 'page-unchanged', at: start, end, line: index + 1, ...(scene && { scene }) })
+  }
   for (const { start, end, motionFps, longestFreezeMs, scene } of take.choppyScrolls ?? []) {
     findings.push({ kind: 'choppy-scroll', at: start, end, motionFps, longestFreezeMs, ...(scene && { scene }) })
   }

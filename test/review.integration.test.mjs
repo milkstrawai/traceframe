@@ -57,7 +57,7 @@ test('review rejects stale timing and promised audio, and accepts matching silen
   assert.deepEqual((await reviewTake({ summary })).findings, [])
 })
 
-test('review flags a title card too short for its title', async t => {
+test('review flags a title card too short for its title, and repeats choppy scrolls and unchanged pages', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe-review-card-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const output = join(dir, 'cards.mp4'), summary = join(dir, 'take.json')
@@ -67,10 +67,15 @@ test('review flags a title card too short for its title', async t => {
     { id: 'reply', title: 'Review the reply', start: 3, contentStart: 5.49, end: 8 },
   ]
   const choppyScrolls = [{ start: 6, end: 6.8, motionFps: 27, longestFreezeMs: 50, scene: 'reply' }]
-  await writeFile(summary, JSON.stringify({ output, duration: 8, fps: 30, chapters, choppyScrolls }))
+  const lines = [
+    { text: 'Set it up.', start: 1.2, end: 2, overrun: 0, scene: 'setup' },
+    { text: 'Send the reply.', start: 5.6, end: 6.6, overrun: 0, pageUnchanged: true, scene: 'reply' },
+  ]
+  await writeFile(summary, JSON.stringify({ output, duration: 8, fps: 30, chapters, lines, choppyScrolls }))
   const { findings } = await reviewTake({ summary })
-  assert.deepEqual(findings.filter(item => ['short-title-card', 'choppy-scroll'].includes(item.kind)), [
+  assert.deepEqual(findings.filter(item => ['short-title-card', 'choppy-scroll', 'page-unchanged'].includes(item.kind)), [
     { kind: 'short-title-card', at: 0, end: 1, minimum: 2.5, scene: 'setup' },
+    { kind: 'page-unchanged', at: 5.6, end: 6.6, line: 2, scene: 'reply' },
     { kind: 'choppy-scroll', at: 6, end: 6.8, motionFps: 27, longestFreezeMs: 50, scene: 'reply' },
   ])
 })

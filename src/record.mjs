@@ -75,7 +75,7 @@ async function recordFlow({ config, flow, signal, page }) {
       if (!audio) throw new TraceframeError('The audio function must return { path, offset }.', { code: 'INVALID_CONFIG' })
       await probeAudio(audio.path, signal)
     }
-    const narrated = narration ? await narration.finish({ directory, trace, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
+    const narrated = narration ? await narration.finish({ directory, trace, pictures: capture.pictures, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
     const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
       .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
     const silent = await silentOverlays(labels, { directory, trace, viewport: config.viewport, scale: config.scale, signal },
