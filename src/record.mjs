@@ -11,6 +11,7 @@ import { STALL_MS } from './capture-stats.mjs'
 import { addDiagnostics, retainedFile, saveFailure } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
 import { createFlow, loadFlow } from './flow.mjs'
+import { pageChanges } from './page-changes.mjs'
 import { renderVideo } from './render.mjs'
 import { TraceframeError } from './errors.mjs'
 import { startVoice } from './voice.mjs'
@@ -75,10 +76,12 @@ async function recordFlow({ config, flow, signal, page }) {
       if (!audio) throw new TraceframeError('The audio function must return { path, offset }.', { code: 'INVALID_CONFIG' })
       await probeAudio(audio.path, signal)
     }
-    const narrated = narration ? await narration.finish({ directory, trace, pictures: capture.pictures, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
+    // Captions keep clear of what changed on the page while they show and just before.
+    const changes = intervals => pageChanges({ rawPath, pictures: capture.pictures, intervals, viewport: config.viewport, signal })
+    const narrated = narration ? await narration.finish({ directory, trace, pictures: capture.pictures, changes, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
     const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
       .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
-    const silent = await silentOverlays(labels, { directory, trace, viewport: config.viewport, scale: config.scale, signal },
+    const silent = await silentOverlays(labels, { directory, trace, changes, viewport: config.viewport, scale: config.scale, signal },
       page?.context().browser() ?? narration?.browser, config.browser ?? process.env.CHROME_PATH)
     await narration?.close()
     const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: [...(narrated.captions ?? []), ...silent] })

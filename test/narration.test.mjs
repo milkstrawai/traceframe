@@ -180,7 +180,11 @@ test('lays the lines out on one track and places each caption', async () => {
     await say('Two.', { caption: 'bottom', captionText: '2' })
     await say('Three.')
     const viewport = { width: 1280, height: 800 }
-    const { audio, captions } = await narration.finish({ directory, trace, viewport, scale: 2, captions: true })
+    // Where the page changed is asked for each caption whose position is not fixed.
+    let asked
+    const changes = async (intervals) => { asked = intervals; return intervals.map(() => undefined) }
+    const { audio, captions } = await narration.finish({ directory, trace, changes, viewport, scale: 2, captions: true })
+    assert.deepEqual(asked, [{ start: audio.spoken[0].start, end: audio.spoken[0].end }, undefined, { start: audio.spoken[2].start, end: audio.spoken[2].end }])
 
     assert.deepEqual(drawn, { texts: ['One.', '2', 'Three.'], viewport, scale: 2, paths: captions.map((caption) => caption.path) })
     assert.deepEqual(captions.map(({ x, y }) => ({ x, y })), [{ x: 752, y: 1382 }, { x: 952, y: 1382 }, { x: 952, y: 16 }])
@@ -281,7 +285,8 @@ test('stops drawing captions when the recording is cancelled', async () => {
     }
     const { narration, say } = setup({ clips: { 'One.': clip(0, 0.2) }, drawCaptions })
     await say('One.')
-    const finishing = narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), viewport: { width: 320, height: 240 }, scale: 1, captions: true, signal: cancel.signal })
+    const changes = async (intervals) => intervals.map(() => undefined)
+    const finishing = narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), changes, viewport: { width: 320, height: 240 }, scale: 1, captions: true, signal: cancel.signal })
     await assert.rejects(finishing, { name: 'AbortError' })
   } finally {
     await rm(directory, { recursive: true, force: true })

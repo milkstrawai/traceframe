@@ -117,7 +117,7 @@ The default function receives a Playwright `page`, an `AbortSignal` named `signa
 | `wait(seconds)` | Pause for reading time. |
 | `say(text, options)` | Speak a line and caption it; see [voice-over](#add-a-voice-over). |
 
-Use `avoid: resultLocator` with `say()` or `caption()` to keep the result visible. Caption placement uses the result’s bounds at the start of the line.
+Captions keep clear of what changed on the page while they show and just before; see [Add a voice-over](#add-a-voice-over). Use `avoid: resultLocator` with `say()` or `caption()` to keep a particular result visible. Caption placement uses the result’s bounds at the start of the line.
 
 A move takes 0.5 seconds by default. A click pauses on the target for 0.25 seconds (`dwell`) before pressing, and waits for a disabled target to become enabled. `click` and `hover` leave the pointer in place if it is already inside the target's box.
 
@@ -197,14 +197,20 @@ export default async function ({ page, click, say }) {
 | `during` | A function to run while the line is spoken, such as `() => click(open)`. Pass it as the second argument or as `{ during }`. `say()` returns when both are done, and rejects as soon as it fails; a line still being spoken is then left out. Lines are spoken one at a time, so a `say()` inside it is spoken after this line. |
 | `click`, `on` | Click a locator as the line says `on`: the first match of that word or words, ignoring case. `duration` and `dwell` work as for `click()`. |
 | `captionText` | Display different text while speaking the original line, for example `say('sixty-three cents', { captionText: '$0.63' })`. Word-synced clicks still match the spoken text. |
-| `avoid` | A visible result locator whose bounds the caption should keep clear when the line begins. An explicit caption position takes precedence. |
+| `avoid` | A visible result locator whose bounds the caption should keep clear when the line begins. It comes before what changed on the page; an explicit caption position takes precedence. |
 | `caption` | `'top'` or `'bottom'`, to fix where this line's caption goes. |
 
 Phonon gives no word timings, so Traceframe estimates where the word starts (within about 0.15 seconds in tests) and presses as it is said. If the pointer needs longer to reach the target than the line takes to reach the word, the line starts that much later.
 
 Phonon reads numbers and common abbreviations; if it mispronounces a name, spell it the way it sounds in the spoken line and use `captionText` for the correct spelling. Speech counts toward the flow timeout. The first narrated take downloads the 65 MB model into `~/.cache/traceframe` (`$XDG_CACHE_HOME/traceframe` when set); later takes need no network. `phonon-tts` is MIT or Apache-2.0, and the model is Apache-2.0.
 
-Each caption shows while its line is spoken, in the [recording guide's caption style](docs/recording-flows.md#add-captions-and-reading-time). It sits at the bottom, unless there it would cover the element the pointer is using or heading for, or the moving pointer, and the top would cover less. It cannot see what appears on its own, such as a toast; use `caption: 'top'` for that line. A long line gets smaller type; one too long to fit even then stops the recording with `INVALID_FLOW`. To turn captions off, export `voice = { captions: false }`.
+Each caption shows while its line is spoken, in the [recording guide's caption style](docs/recording-flows.md#add-captions-and-reading-time). It sits at the bottom, unless the top would cover less of, in turn:
+
+1. what changed on the page while it shows, such as a menu that opened or a list that filtered;
+2. what changed in the 3 seconds before, such as a toast;
+3. the element the pointer is using or heading for, or the moving pointer.
+
+A change too small to matter, such as a blinking caret, does not decide it, and neither does a change of about as much at either edge, such as a new page. Content that disappeared counts as a change too. A long line gets smaller type; one too long to fit even then stops the recording with `INVALID_FLOW`. To turn captions off, export `voice = { captions: false }`.
 
 With `recordPage`, pass `voice: true` or `voice: { captions: false }`. Voice uses Playwright's Chromium, or `CHROME_PATH` when set.
 

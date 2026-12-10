@@ -136,7 +136,7 @@ Set a Playwright timeout explicitly when an individual operation may exceed its 
 
 For a narrated video, use [`say()`](../README.md#add-a-voice-over). The speech sets the reading time. Run actions in `during`, and use `captionText` for names that need a different spoken spelling.
 
-In a silent walkthrough, `caption()` burns the text into the export for its `duration`, which defaults to 2 seconds. Allow about 12 characters per second and at least 2.5 seconds to read. When a caption introduces an action, show it, pause for reading, perform the action, then hold the result for 2.5–4 seconds. Use `avoid` to keep a visible result clear, or set an explicit top or bottom position. The summary includes the caption's start and end times.
+In a silent walkthrough, `caption()` burns the text into the export for its `duration`, which defaults to 2 seconds. Allow about 12 characters per second and at least 2.5 seconds to read. When a caption introduces an action, show it, pause for reading, perform the action, then hold the result for 2.5–4 seconds. A caption keeps clear of what changed on the page, such as a menu that opened. Use `avoid` to name the result it should keep clear first, or set an explicit top or bottom position. The summary includes the caption's start and end times.
 
 ```js
 await click(page.getByRole('button', { name: 'Save' }))

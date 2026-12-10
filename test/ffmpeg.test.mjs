@@ -122,3 +122,8 @@ test('export progress reaches the planned duration only on success', async () =>
   await assert.rejects(runEncoder([], { duration: 1, onProgress, signal: AbortSignal.abort() }))
   assert.deepEqual(progress, [])
 })
+
+test('a failed command read as a buffer still reports FFmpeg\'s message', async () => {
+  await assert.rejects(runCommand('ffmpeg', ['-v', 'error', '-i', 'missing-input.mkv', '-f', 'null', '-'], { encoding: 'buffer' }),
+    { code: 'COMMAND_FAILED', message: /missing-input\.mkv/ })
+})

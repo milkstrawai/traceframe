@@ -93,8 +93,9 @@ export function createNarration({ rate, speak, drawCaptions }) {
   }
 
   // After the take: the narration track, and with `captions`, one caption image per line and where it goes.
-  // `pictures` gives the new page pictures by time, { at } in seconds from the first frame.
-  async function finish({ directory, trace, pictures, viewport, scale, captions, signal }) {
+  // `pictures` gives the new page pictures by time, { at } in seconds from the first frame, and `changes` where the
+  // page changed for each caption (see renderLabels).
+  async function finish({ directory, trace, pictures, changes, viewport, scale, captions, signal }) {
     if (!lines.length) {
       console.error('traceframe: Voice was enabled but the flow spoke no lines. Call say() to record a voice-over.')
       return {}
@@ -118,7 +119,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     if (!captions) return { audio }
 
     const labels = spoken.map((line, i) => ({ ...line, position: lines[i].caption, avoid: lines[i].avoid }))
-    const overlays = await renderLabels({ labels, draw: drawCaptions, directory, prefix: 'caption', viewport, scale, trace, signal })
+    const overlays = await renderLabels({ labels, draw: drawCaptions, changes, directory, prefix: 'caption', viewport, scale, trace, signal })
     return { audio, captions: overlays }
   }
 

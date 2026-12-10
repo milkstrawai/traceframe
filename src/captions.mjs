@@ -3,6 +3,7 @@ import { launchDrawingBrowser } from './browser.mjs'
 import { raceAbort } from './deadline.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
+import { changedArea } from './page-changes.mjs'
 
 // Draw at the bottom of the viewport with room for the shadow at either caption position.
 const CAPTION_PAGE = `<!doctype html><style>
@@ -20,6 +21,9 @@ const POINTER_MARGIN = 8
 // The arrow in assets/cursor.svg, below and to the right of its tip.
 const POINTER_SIZE = { width: 16, height: 20 }
 const STEP = 1 / 30
+// How much more of what changed on the page one position must cover than the other to decide it, in 8-pixel cells: a
+// few words of text, more than a blinking caret and a small spinner together.
+const CHANGED_CELLS = 32
 
 // Saves each caption as a PNG with room for its shadow. Returns each caption's box at the bottom and where its image
 // starts, in CSS pixels.
@@ -57,15 +61,22 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths, sig
 }
 
 // Where a caption's box goes: its top edge. `position` ('top' or 'bottom') fixes it. Otherwise the caption stays at
-// the bottom unless there, while it is shown, it would cover the element in use or the moving pointer, and the top
-// covers less. An element is in use from when the pointer sets off for it until it sets off elsewhere or the page
-// scrolls; a resting pointer is on it or of no interest. The top keeps the bottom's distance from the edge.
-export function captionY({ start, end, box, position, avoid }, trace, viewport) {
+// the bottom unless the top would cover less of, in turn: `avoid`; what changed on the page while it shows, such as a
+// menu that opened or a result that appeared; what changed in the seconds before (`changed`, from page-changes.mjs);
+// or the element in use or the moving pointer. An element is in use from when the pointer sets off for it until it
+// sets off elsewhere or the page scrolls; a resting pointer is on it or of no interest. The top keeps the bottom's
+// distance from the edge.
+export function captionY({ start, end, box, position, avoid, changed }, trace, viewport) {
   const top = { ...box, y: viewport.height - box.y - box.height }
   if (!position && avoid) {
     const bottomArea = overlapArea(box, grow(avoid, TARGET_MARGIN))
     const topArea = overlapArea(top, grow(avoid, TARGET_MARGIN))
     if (bottomArea !== topArea) position = bottomArea < topArea ? 'bottom' : 'top'
+  }
+  for (const grid of [changed?.during, changed?.before]) {
+    if (position || !grid) continue
+    const bottomArea = changedArea(grow(box, TARGET_MARGIN), grid), topArea = changedArea(grow(top, TARGET_MARGIN), grid)
+    if (Math.abs(bottomArea - topArea) >= CHANGED_CELLS) position = bottomArea < topArea ? 'bottom' : 'top'
   }
   position ??= coverage(top, start, end, trace) < coverage(box, start, end, trace) ? 'top' : 'bottom'
   return position === 'top' ? top.y : box.y
@@ -110,13 +121,15 @@ export async function captionSubject(locator, signal, checkPage) {
   return box
 }
 
-export async function renderLabels({ labels, draw, directory, prefix, viewport, scale, trace, signal }) {
+// `changes(intervals)` gives where the page changed for each, as pageChanges does (page-changes.mjs).
+export async function renderLabels({ labels, draw, changes, directory, prefix, viewport, scale, trace, signal }) {
   const paths = labels.map((_, index) => join(directory, prefix + '-' + index + '.png'))
   const drawing = draw({ texts: labels.map(label => label.captionText ?? label.text), viewport, scale, paths })
   const drawn = await (signal ? raceAbort(drawing, signal) : drawing)
+  const changed = await changes(labels.map(({ start, end, position }) => position ? undefined : { start, end }))
   return labels.map(({ start, end, position, avoid }, index) => {
     const { box, image } = drawn[index]
-    const y = captionY({ start, end, box, position, avoid }, trace, viewport)
+    const y = captionY({ start, end, box, position, avoid, changed: changed[index] }, trace, viewport)
     return { path: paths[index], start, end, x: Math.round(image.x * scale), y: Math.round((image.y + y - box.y) * scale) }
   })
 }
