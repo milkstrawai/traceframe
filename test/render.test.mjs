@@ -23,7 +23,10 @@ test('draws one cursor segment per move and one pulse per click', () => {
   assert.deepEqual(script.match(/\[click\d+\]overlay/g), ['[click0]overlay', '[click1]overlay', '[click2]overlay'])
   assert.match(script, /enable='between\(t,0\.75,0\.99\)'/)
   assert.match(script, /enable='gte\(t,0\)\*lt\(t,1\)'/)
-  assert.equal(script.match(/:format=yuv444/g).length, script.match(/overlay=/g).length)
+  assert.equal(script.match(/:format=yuv420(?!p)/g).length, script.match(/overlay=/g).length)
+  // In 4:2:0, overlays start on even pixels: the moving cursor and the pulses are rounded to the nearest one.
+  assert.equal(script.match(/overlay=x='2\*round\(\([^']*\)\/2\)':y='2\*round\(\(/g).length, 6)
+  assert.match(script, /\[cursor0\]overlay=x=4:y=18:/)
   assert.match(script, /\[final\]$/)
 })
 
@@ -32,14 +35,14 @@ test('draws captions over the page and under the click pulses and cursor', () =>
   const captions = [{ path: 'one.png', start: 0.5, end: 1.5, x: 10, y: 20 }, { path: 'two.png', start: 2, end: 3.25, x: 30, y: 40 }]
   const { captureGraph, script } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 60, audio: { offset: 0 }, captions, overlayEofAction: 'pass' })
   assert.match(captureGraph, /fps=60$/)
-  assert.match(script, /^\[0:v\]null\[page0\];\[4:v\]format=yuva444p,setpts=PTS-STARTPTS\+0\.5\/TB\[caption0\];/)
-  assert.match(script, /\[page0\]\[caption0\]overlay=x=10:y=20:eof_action=pass:format=yuv444:enable='between\(t,0\.5,1\.5\)'\[page1\]/)
+  assert.match(script, /^\[0:v\]null\[page0\];\[4:v\]format=yuva420p,setpts=PTS-STARTPTS\+0\.5\/TB\[caption0\];/)
+  assert.match(script, /\[page0\]\[caption0\]overlay=x=10:y=20:eof_action=pass:format=yuv420:enable='between\(t,0\.5,1\.5\)'\[page1\]/)
   assert.match(script, /\[5:v\][^;]*\+2\/TB\[caption1\];\[page1\]\[caption1\]overlay=x=30:y=40:[^;]*'between\(t,2,3\.25\)'\[video0\]/)
   assert.ok(script.indexOf('[video0]') < script.indexOf('[click0]'))
   assert.match(script, /\[3:a:0\]/)
 })
 
-test('shows a caption only while its line is spoken', async () => {
+test('shows a caption only while its line is spoken, at the nearest even pixel', async () => {
   // These path characters also have meaning in an FFmpeg filter graph.
   const directory = await mkdtemp(join(tmpdir(), "traceframe-caption's [clip],part;-"))
   try {
@@ -54,7 +57,7 @@ test('shows a caption only while its line is spoken', async () => {
     await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg(),
       trace: { initialPointer: { x: 150, y: 110 }, moves: [], clicks: [], end: 0.9 },
       config: { video: { width, height, fps }, scale: 1, postRoll: 0, output },
-      captions: [{ path: image, start: 0.3, end: 0.6, x: 30, y: 40 }],
+      captions: [{ path: image, start: 0.3, end: 0.6, x: 31, y: 41 }],
     })
     const pixels = join(directory, 'pixels.gray')
     await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-pix_fmt', 'gray', '-f', 'rawvideo', pixels])
@@ -62,6 +65,10 @@ test('shows a caption only while its line is spoken', async () => {
     const inside = (frame) => frames[frame * width * height + 50 * width + 50]
     const shown = Array.from({ length: frames.length / (width * height) }, (_, frame) => inside(frame) < 30)
     assert.deepEqual(shown.map((dark, frame) => dark ? frame : -1).filter((frame) => frame >= 0), [9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+    // Asked for at (31, 41), the 40×20 caption covers 32–71 across and 42–61 down.
+    const pixel = (x, y) => frames[12 * width * height + y * width + x]
+    for (const [x, y] of [[32, 42], [71, 42], [32, 61], [71, 61]]) assert.ok(pixel(x, y) < 30, `inside at ${x}, ${y}`)
+    for (const [x, y] of [[31, 50], [72, 50], [50, 41], [50, 62]]) assert.ok(pixel(x, y) > 225, `outside at ${x}, ${y}`)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 

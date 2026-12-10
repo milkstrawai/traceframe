@@ -112,3 +112,36 @@ export function planScene(scene, take, firstFrame) {
     return output / fps
   }
 }
+
+// x264 delays decoding to reorder frames only once it has three, so a shorter encoded piece would start on a
+// different clock from the copied pictures around it.
+const MIN_ENCODED_FRAMES = 3
+
+// The frames of a take where its video can be split and copied: each keyframe that everything before it in decoding
+// order is shown before, as at the start of a closed group of pictures, and the end. `packets` gives each packet's
+// frame number in decoding order and whether it is a keyframe, which x264 sets only where decoding can start afresh.
+// A take whose packets are not frames 0 to `total` - 1, once each, has none.
+export function copyPoints(packets, total) {
+  const frames = packets.map(({ frame }) => frame).sort((a, b) => a - b)
+  if (frames.length !== total || frames.some((frame, index) => frame !== index)) return []
+  const points = []
+  let latest = -1
+  for (const [index, { frame, key }] of packets.entries()) {
+    if (key && frame === index && latest === index - 1) points.push(index)
+    latest = Math.max(latest, frame)
+  }
+  return [...points, total]
+}
+
+// Frames `from` to `to` of a take as pieces to copy or encode. Copy the whole groups of pictures between copy
+// points, and encode only the frames from either end to the nearest one.
+export function copyPlan(from, to, points) {
+  const first = points.find(point => point === from || point >= from + MIN_ENCODED_FRAMES) ?? Infinity
+  const last = points.findLast(point => point === to || point <= to - MIN_ENCODED_FRAMES) ?? -Infinity
+  if (!(first < last)) return [{ from, to, copy: false }]
+  return [
+    ...(from < first ? [{ from, to: first, copy: false }] : []),
+    { from: first, to: last, copy: true },
+    ...(last < to ? [{ from: last, to, copy: false }] : []),
+  ]
+}

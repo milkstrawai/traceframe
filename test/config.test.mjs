@@ -127,6 +127,8 @@ test('callback audio cannot use a reserved file in a relative temporary director
 
 test('both recording APIs validate the x264 quality, speed and thread budget', () => {
   for (const config of [opts => createConfig({ ...base, ...opts }), opts => createPageConfig({ page, ...opts })]) {
+    const defaults = config({})
+    assert.deepEqual([defaults.crf, defaults.encoderPreset, defaults.encoderThreads], [16, 'veryfast', 0])
     const chosen = config({ crf: 22, encoderPreset: 'slow', encoderThreads: 2 })
     assert.deepEqual([chosen.crf, chosen.encoderPreset, chosen.encoderThreads], [22, 'slow', 2])
     for (const bad of [{ crf: 52 }, { encoderPreset: 'quick' }, { encoderThreads: -1 }]) {

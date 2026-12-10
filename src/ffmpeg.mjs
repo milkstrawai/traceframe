@@ -4,9 +4,12 @@ import { createInterface } from 'node:readline'
 import { stat } from 'node:fs/promises'
 import { promisify } from 'node:util'
 
+import { DEFAULTS } from './config.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const execFileAsync = promisify(execFile)
+// Sound as Traceframe mixes and joins it.
+export const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
 
 export async function probeFfmpeg({ audio = false, signal } = {}) {
   const version = await runCommand('ffmpeg', ['-version'], { signal })
@@ -54,18 +57,18 @@ export async function probeAudio(path, signal) {
   }
 }
 
-export function x264Args({ crf = 18, encoderPreset = 'fast', encoderThreads = 0 }) {
+export function x264Args({ crf = DEFAULTS.crf, encoderPreset = DEFAULTS.encoderPreset, encoderThreads = DEFAULTS.encoderThreads }) {
   return ['-c:v', 'libx264', '-preset', encoderPreset, '-crf', String(crf), '-threads:v', String(encoderThreads)]
 }
 
 export async function probeVideo(path, signal) {
-  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,avg_frame_rate,duration', '-of', 'json', path], { signal })
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,avg_frame_rate,duration,chroma_location', '-of', 'json', path], { signal })
   const { streams } = JSON.parse(stdout)
   const video = streams.find(stream => stream.codec_type === 'video')
   if (!video) throw new TraceframeError('The rendered file has no video stream.', { code: 'OUTPUT_MISMATCH' })
   const [frames, seconds] = video.avg_frame_rate.split('/').map(Number)
   return { width: video.width, height: video.height, fps: frames / seconds, duration: Number(video.duration),
-    audio: streams.some(stream => stream.codec_type === 'audio') }
+    chromaLocation: video.chroma_location, audio: streams.some(stream => stream.codec_type === 'audio') }
 }
 
 export function checkVideo(media, { width = media.width, height = media.height, fps = media.fps, duration }, needsAudio) {

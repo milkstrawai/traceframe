@@ -3,10 +3,29 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { recordScenes } from '../src/index.mjs'
-import { runCommand } from '../src/ffmpeg.mjs'
+import { encoderOptions } from '../src/config.mjs'
+import { runCommand, x264Args } from '../src/ffmpeg.mjs'
+
+async function frameHashes(path) {
+  const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framehash', '-'])
+  return stdout.trim().split('\n').filter(line => !line.startsWith('#')).map(line => line.split(',').at(-1).trim())
+}
+
+// Checks the pitch of a movie's sound for half a second from each given time. Silence counts as 0 Hz.
+async function assertTones(path, tones) {
+  const { stdout: pcm } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:a:0',
+    '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { encoding: 'buffer' })
+  for (const [second, frequency] of tones) {
+    let crossings = 0
+    for (let i = second * 8000; i < (second + 0.5) * 8000; i++) {
+      if (pcm.readInt16LE(2 * i) <= 0 && pcm.readInt16LE(2 * i + 2) > 0) crossings++
+    }
+    assert.ok(Math.abs(2 * crossings - frequency) <= 2, 'expected ' + frequency + ' Hz at ' + second + ' s')
+  }
+}
 
 test('retakes one chapter, preserves two recordings, and rebuilds title, audio and chapter times', { timeout: 90_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe scene-'))
@@ -16,7 +35,8 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   await writeFile(join(dir, 'flow.mjs'), flow)
   await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=700:duration=1', join(dir, 'tone.wav')])
   const manifest = join(dir, 'scenes.json')
-  const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id, record: { url: 'demo.html', flow: 'flow.mjs' } }))
+  // FFmpeg's chapter metadata needs a backslash before these characters.
+  const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id + ' \\ a;b=c', record: { url: 'demo.html', flow: 'flow.mjs' } }))
   scenes[1].record.url = join(dir, 'demo.html')
   scenes[1].record.audio = { path: 'tone.wav' }
   const project = { defaults: { preset: 'draft', viewportWidth: 240, viewportHeight: 160 }, scenes }
@@ -90,6 +110,25 @@ test('scene workers inherit preloads, reload helpers on retake and preserve the 
   assert.equal((await recordScenes({ manifest, retake: ['demo'] })).marks[0].name, 'second')
 })
 
+test('a recorded scene names itself in its warnings on stderr', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-scene-warning-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  await writeFile(join(dir, 'flow.mjs'), `export default async () => {
+    process.stderr.write('Step 1\\rStep 2\\r')
+    console.error('traceframe: A warning.')
+    process.stderr.write(Buffer.from('caf\\xe9 ', 'latin1'))
+    process.stderr.write('Other output')
+  }`)
+  const manifest = join(dir, 'scenes.json')
+  await writeFile(manifest, JSON.stringify({ defaults: { preset: 'draft', viewportWidth: 160, viewportHeight: 120 },
+    scenes: [{ id: 'warned', title: 'Warned', record: { url: 'data:text/html,Page', flow: 'flow.mjs' } }] }))
+  const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
+  const { stderr } = await runCommand(process.execPath, [cli, 'scenes', manifest], { encoding: 'latin1' })
+  // Only Traceframe's lines change. Other output keeps its bytes, including carriage returns, text that is not UTF-8
+  // and a missing final newline.
+  assert.match(stderr, /Step 1\rStep 2\rtraceframe: warned: A warning\.\ncaf\xe9 Other output$/)
+})
+
 test('cuts named waits on frame boundaries and holds the last kept picture', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe-edit-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -116,15 +155,7 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
     '-vf', 'freezedetect=n=-45dB:d=0.8', '-an', '-f', 'null', '-'])
   const freeze = stderr.match(/freeze_start: ([\d.]+)/)
   assert.ok(freeze && Math.abs(Number(freeze[1]) - 2) < 0.1, 'the last second shows the held result')
-  const { stdout: pcm } = await runCommand('ffmpeg', ['-v', 'error', '-i', result.output, '-map', '0:a:0',
-    '-ac', '1', '-ar', '8000', '-f', 's16le', '-'], { encoding: 'buffer' })
-  for (const [second, frequency] of [[0.25, 440], [1.25, 880], [2.25, 0]]) {
-    let crossings = 0
-    for (let i = second * 8000; i < (second + 0.5) * 8000; i++) {
-      if (pcm.readInt16LE(2 * i) <= 0 && pcm.readInt16LE(2 * i + 2) > 0) crossings++
-    }
-    assert.ok(Math.abs(2 * crossings - frequency) <= 2, 'expected ' + frequency + ' Hz at ' + second + ' s')
-  }
+  await assertTones(result.output, [[0.25, 440], [1.25, 880], [2.25, 0]])
   const alias = join(dir, 'alias')
   await symlink(dir, alias, 'junction')
   const original = await readFile(input)
@@ -133,6 +164,55 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
   scene.cuts = [[2.2, 2.4]]
   await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
   await assert.rejects(recordScenes({ manifest }), /splits a narration line/)
+})
+
+test('a cut copies whole groups of pictures from the take and encodes only the frames next to it', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-copy-cut-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  // A take from this release records its x264 settings. One from 0.12 does not, and used fast at CRF 18.
+  for (const [name, encoder, summary] of [['current', encoderOptions({}), true], ['earlier', { crf: 18, encoderPreset: 'fast', encoderThreads: 0 }, false]]) {
+    // Encoded as Traceframe exports, with a keyframe every second and chroma sited as in Chromium's JPEG frames,
+    // which takes keep on FFmpeg 5 to 7. The tone is 440 Hz, 880 Hz through the cut and 660 Hz after it.
+    const input = join(dir, name + '.mp4')
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=6',
+      '-f', 'lavfi', '-i', 'aevalsrc=0.3*sin(2*PI*if(lt(t\\,1.5)\\,440\\,if(lt(t\\,2)\\,880\\,660))*t):s=48000:d=6',
+      ...x264Args(encoder), '-x264-params', 'chromaloc=1', '-g', '30', '-sc_threshold', '0', '-pix_fmt', 'yuv420p',
+      '-vf', 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709', '-c:a', 'aac', input])
+    await writeFile(join(dir, name + '.json'), JSON.stringify({ output: input, width: 160, height: 120, fps: 30, duration: 6, audio: true,
+      ...(summary && { crf: encoder.crf, encoderPreset: encoder.encoderPreset }) }))
+    const manifest = join(dir, name + '-project.json')
+    await writeFile(manifest, JSON.stringify({ output: name + '-movie.mp4',
+      scenes: [{ id: 'demo', title: 'Demo', card: { duration: 1 }, take: name + '.json', cuts: [[1.5, 2]] }] }))
+    const result = await recordScenes({ manifest })
+    assert.equal(result.duration, 6.5)
+    const source = await frameHashes(input), output = (await frameHashes(result.output)).slice(30)
+    assert.equal(output.length, 165)
+    // After the title card, frames 0–29 and 60–179 of the take are its own pictures, copied. Only 30–44, from the
+    // last keyframe to the cut, were encoded again, with the take's settings like the card.
+    const copied = output.map((hash, frame) => hash === source[frame < 45 ? frame : frame + 15])
+    assert.deepEqual([copied.indexOf(false), copied.lastIndexOf(false), copied.filter(Boolean).length], [30, 44, 150], name)
+    await assertTones(result.output, [[0.25, 0], [1.9, 440], [2.6, 660], [5.9, 660]])
+    await runCommand('ffmpeg', ['-v', 'error', '-xerror', '-i', result.output, '-f', 'null', '-'])
+  }
+})
+
+test("places a take's sound by its timestamps, with silence where it has none", async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-short-sound-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  // Six seconds of pictures with sound from 1 to 3 seconds, as an MP4 from elsewhere can have.
+  const input = join(dir, 'take.mp4')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=6',
+    '-itsoffset', '1', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=2', '-c:v', 'libx264', '-c:a', 'aac', input])
+  await writeFile(join(dir, 'take.json'), JSON.stringify({ output: input, width: 160, height: 120, fps: 30, duration: 6, audio: true }))
+  const manifest = join(dir, 'project.json')
+  await writeFile(manifest, JSON.stringify({ scenes: [{ id: 'cut', title: 'Cut', take: 'take.json', cuts: [[3, 4]] },
+    { id: 'whole', title: 'Whole', take: 'take.json' }] }))
+  const result = await recordScenes({ manifest })
+  assert.equal(result.duration, 11)
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=duration',
+    '-of', 'csv=p=0', result.output])
+  assert.ok(Math.abs(Number(stdout) - 11) < 0.05, 'sound lasts ' + stdout.trim() + ' s')
+  await assertTones(result.output, [[0.25, 0], [1.5, 440], [4, 0], [5.25, 0], [6.5, 440], [9, 0]])
 })
 
 test('joins mixed encoder delays and single-frame edits on the frame clock', async t => {
@@ -206,10 +286,6 @@ test('stream copy stays on the frame clock across many fractional chapter durati
   const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0',
     '-show_entries', 'stream=nb_frames,avg_frame_rate', '-of', 'json', result.output])
   assert.deepEqual(JSON.parse(stdout).streams[0], { nb_frames: '600', avg_frame_rate: '60/1' })
-  async function frameHashes(path) {
-    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framehash', '-'])
-    return stdout.trim().split('\n').filter(line => !line.startsWith('#')).map(line => line.split(',').at(-1).trim())
-  }
   const source = await frameHashes(output)
   assert.deepEqual(await frameHashes(result.output), scenes.flatMap(() => source))
   // Two summaries can make different promises about one cached movie.

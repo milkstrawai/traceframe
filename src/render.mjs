@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
 import { easeOutCubicExpression } from './easing.mjs'
-import { verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
+import { STEREO, verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -15,7 +15,6 @@ const CLICK = { duration: 0.24, scaleStart: 0.7, scaleEnd: 1.25 }
 // fading over 0.2 seconds on either side. Audio already that quiet is left as it is, and nothing is turned up. Lines
 // less than a second apart share one dip, so the audio does not swell between them.
 const DUCK = { below: 18, fade: 0.2, join: 1 }
-const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
 
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
 export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [] }) {
@@ -84,7 +83,7 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   const input = inputIndices(trace, audio, narration, captions)
   const animatedOverlays = clicks.length > 0 || moves.length > 0 || captions.length > 0
   // Normalize Chrome's full-range JPEGs before duplicating frames. Padding covers sub-frame takes and final rounding.
-  const normalize = 'scale=out_range=tv,format=yuv420p,format=yuv444p'
+  const normalize = 'scale=out_range=tv,format=yuv420p'
   const pad = 'tpad=stop_mode=clone:stop_duration=1'
   // Let the compositor pull one frame per tick. Expanding a long static hold inside its graph can queue
   // gigabytes of writable copies downstream. A stationary cursor can still be drawn before duplication.
@@ -93,8 +92,9 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
     ? `movie=filename=${quoteFilterValue(quoteFilterValue('file:' + resolve(rawPath)))},${normalize},${pad},setpts=PTS-STARTPTS,fps=${fps}`
     : undefined
   // Pass mode avoids waiting on looping image inputs; FFmpeg 7 needs repeat for padding.
-  // yuv444 places overlays on whole pixels rather than snapping them to even pixels.
-  const overlay = `eof_action=${overlayEofAction}:format=yuv444`
+  // Overlays blend in the 4:2:0 format the video is encoded in. Converting every frame to 4:4:4 for them and back
+  // took longer than encoding it. In 4:2:0 they start on even pixels, so each position is rounded to the nearest one.
+  const overlay = `eof_action=${overlayEofAction}:format=yuv420`
   // Captions go over the page, from [page0] to [video0], before the click pulses and cursor.
   const page = (index) => (index < captions.length ? `page${index}` : 'video0')
   const pageFilter = animatedOverlays ? 'null' : `${normalize},setpts=PTS-STARTPTS`
@@ -102,8 +102,8 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   captions.forEach((caption, index) => {
     const start = number(caption.start)
     filters.push(
-      `[${input[`caption${index}`]}:v]format=yuva444p,setpts=PTS-STARTPTS+${start}/TB[caption${index}]`,
-      `[${page(index)}][caption${index}]overlay=x=${caption.x}:y=${caption.y}:${overlay}:enable='between(t,${start},${number(caption.end)})'[${page(index + 1)}]`,
+      `[${input[`caption${index}`]}:v]format=yuva420p,setpts=PTS-STARTPTS+${start}/TB[caption${index}]`,
+      `[${page(index)}][caption${index}]overlay=x=${evenPixel(caption.x)}:y=${evenPixel(caption.y)}:${overlay}:enable='between(t,${start},${number(caption.end)})'[${page(index + 1)}]`,
     )
   })
   if (clicks.length) filters.push(`[${input.pulse}:v]format=rgba,split=${clicks.length}${clicks.map((_, index) => `[pulse${index}]`).join('')}`)
@@ -111,10 +111,10 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
 
   const cursorLabels = moves.map((_, index) => `[cursor${index}]`).join('')
   // Convert the cursor once before splitting it into movement segments.
-  filters.push(`[${input.cursor}:v]format=yuva444p,split=${moves.length + 1}${cursorLabels}[cursor${moves.length}]`)
+  filters.push(`[${input.cursor}:v]format=yuva420p,split=${moves.length + 1}${cursorLabels}[cursor${moves.length}]`)
   const coordinate = (value, hotspot) => number(value * scale - hotspot * scale)
   const initialEnable = moves.length ? `:enable='lt(t,${number(moves[0].at)})'` : ''
-  filters.push(`[video${clicks.length}][cursor0]overlay=x='${coordinate(trace.initialPointer.x, CURSOR_HOTSPOT.x)}':y='${coordinate(trace.initialPointer.y, CURSOR_HOTSPOT.y)}':${overlay}${initialEnable}[cursorVideo0]`)
+  filters.push(`[video${clicks.length}][cursor0]overlay=x=${evenPixel(coordinate(trace.initialPointer.x, CURSOR_HOTSPOT.x))}:y=${evenPixel(coordinate(trace.initialPointer.y, CURSOR_HOTSPOT.y))}:${overlay}${initialEnable}[cursorVideo0]`)
   moves.forEach((move, index) => {
     const start = number(move.at)
     const end = index + 1 < moves.length ? number(moves[index + 1].at) : undefined
@@ -123,7 +123,7 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
     const eased = easeOutCubicExpression(`clip((t-${start})/${number(move.duration)},0,1)`)
     const x = `${coordinate(move.from.x, CURSOR_HOTSPOT.x)}+${number((move.to.x - move.from.x) * scale)}*${eased}`
     const y = `${coordinate(move.from.y, CURSOR_HOTSPOT.y)}+${number((move.to.y - move.from.y) * scale)}*${eased}`
-    filters.push(`[cursorVideo${index}][cursor${index + 1}]overlay=x='${x}':y='${y}':${overlay}:enable='${enable}'[cursorVideo${index + 1}]`)
+    filters.push(`[cursorVideo${index}][cursor${index + 1}]overlay=x='${evenExpression(x)}':y='${evenExpression(y)}':${overlay}:enable='${enable}'[cursorVideo${index + 1}]`)
   })
   const cadence = animatedOverlays ? '' : `,${pad},fps=${fps}`
   filters.push(`[cursorVideo${moves.length}]colorspace=ispace=bt470bg:iprimaries=bt709:itrc=bt709:all=bt709:format=yuv420p${cadence}[final]`)
@@ -222,10 +222,19 @@ function clickFilter(click, index, scale, overlay) {
   // FFmpeg 9.1's fade requires fixed-size input. Fade the pulse before animating its size.
   return [
     `[pulse${index}]setpts=PTS-STARTPTS+${start}/TB,fade=t=out:st=${start}:d=${CLICK.duration}:alpha=1,scale=w='iw*${growth}':h='ih*${growth}':eval=frame[click${index}]`,
-    `[video${index}][click${index}]overlay=x='${number(click.point.x * scale)}-w/2':y='${number(click.point.y * scale)}-h/2':${overlay}:enable='between(t,${start},${end})'[video${index + 1}]`,
+    `[video${index}][click${index}]overlay=x='${evenExpression(`${number(click.point.x * scale)}-w/2`)}':y='${evenExpression(`${number(click.point.y * scale)}-h/2`)}':${overlay}:enable='between(t,${start},${end})'[video${index + 1}]`,
   ]
 }
 
 function number(value) {
   return Number(value.toFixed(6))
+}
+
+// The nearest even pixel, where a 4:2:0 overlay can start. FFmpeg would truncate an odd or fractional position down.
+function evenPixel(value) {
+  return 2 * Math.round(value / 2)
+}
+
+function evenExpression(expression) {
+  return `2*round((${expression})/2)`
 }
