@@ -17,7 +17,7 @@ const frame = (data = jpeg32x24, viewportWidth = 32, viewportHeight = 24) => ({ 
 // A caller page whose screencast delivers one 32×24 frame when it starts.
 function stubPage(screencast) {
   return {
-    context: () => ({ browser: () => null }),
+    context: () => ({ browser: () => null }), on() {}, off() {},
     evaluate: async () => [32, 24, 1, 0, 0], mouse: { move: async () => {} },
     screenshot: async () => Buffer.from('synthetic screenshot'),
     screencast: { async start({ onFrame }) { await onFrame(frame()) }, async stop() {}, ...screencast },
@@ -100,7 +100,7 @@ for (const stage of ['launch', 'page creation']) {
   test(`cancellation during the browser ${stage} closes it before navigation`, async (t) => {
     const controller = new AbortController(), reason = new Error(`stop during ${stage}`), calls = []
     const browser = {
-      async newPage() { calls.push('newPage'); controller.abort(reason); return { async goto() { calls.push('goto') } } },
+      async newPage() { calls.push('newPage'); controller.abort(reason); return { on() {}, off() {}, async goto() { calls.push('goto') } } },
       async close() { calls.push('close') },
     }
     t.mock.method(chromium, 'launch', async () => { if (stage === 'launch') controller.abort(reason); return browser })
@@ -112,7 +112,7 @@ for (const stage of ['launch', 'page creation']) {
 test('a voice that fails while the page gets ready stops the take before capture', { timeout: 10_000 }, async (t) => {
   const failure = new Error('voice failed'), calls = []
   const page = {
-    setDefaultTimeout() {},
+    on() {}, off() {}, setDefaultTimeout() {},
     async goto() { calls.push('goto'); await new Promise(() => {}) },
     screencast: { async start() { calls.push('screencast') } },
   }

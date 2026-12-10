@@ -3,12 +3,12 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { createAudioConfig, createConfig, createPageConfig } from './config.mjs'
+import { createAudioConfig, createConfig, createPageConfig, runFiles } from './config.mjs'
 import { graphicsAdvice } from './browser.mjs'
 import { silentOverlays } from './captions.mjs'
 import { captureFlow, reservePage } from './capture.mjs'
 import { STALL_MS } from './capture-stats.mjs'
-import { addDiagnostics, retainedFile } from './diagnostics.mjs'
+import { addDiagnostics, retainedFile, saveFailure } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
 import { createFlow, loadFlow } from './flow.mjs'
 import { renderVideo } from './render.mjs'
@@ -111,10 +111,13 @@ async function recordFlow({ config, flow, signal, page }) {
     failed = true
     voiceStop.abort()
     if (signal?.aborted) throw signal.reason
-    if (capture && config.runDirectory) {
-      await addDiagnostics(error, { flow: config.flow, capturePath: await retainedFile(capture.rawPath) })
+    if (config.runDirectory) {
+      // A capture failure comes with its diagnostics; a failure before or after capture gets them here.
+      if (!error?.diagnostics) await addDiagnostics(error, { flow: config.flow, capturePath: capture && await retainedFile(capture.rawPath) })
+      if (signal?.aborted) throw signal.reason
+      await saveFailure(error, runFiles(directory).failure)
     }
-    throw signal?.aborted ? signal.reason : error
+    throw error
   } finally {
     await (await voice?.catch(() => undefined))?.close()
     if (!config.runDirectory) {

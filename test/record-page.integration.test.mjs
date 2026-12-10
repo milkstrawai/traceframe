@@ -374,9 +374,10 @@ test('page closure during a take reports the independently saved partial capture
     const runDirectory = join(directory, 'run')
     await assert.rejects(recordPage({ ...options, runDirectory, flow: () => page.close() }), error => {
       assert.equal(error.diagnostics?.capturePath, join(runDirectory, 'capture.mkv'))
+      assert.equal(error.diagnostics?.failurePath, join(runDirectory, 'failure.json'))
       return true
     })
-    assert.deepEqual(await readdir(runDirectory), ['capture.mkv'])
+    assert.deepEqual(await readdir(runDirectory), ['capture.mkv', 'failure.json'])
     await checkVideo(join(runDirectory, 'capture.mkv'), viewport.width, viewport.height)
     const other = await context.newPage()
     await other.close()

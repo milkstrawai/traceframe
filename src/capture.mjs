@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { runFiles } from './config.mjs'
 import { TraceframeError } from './errors.mjs'
-import { addDiagnostics, retainedFile } from './diagnostics.mjs'
+import { addDiagnostics, collectPageMessages, retainedFile } from './diagnostics.mjs'
 import { createFlowApi, createTrace, secondsSince } from './flow.mjs'
 import { choppyScrolls, createCaptureStats } from './capture-stats.mjs'
 import { createJpegCapture } from './jpeg-capture.mjs'
@@ -47,6 +47,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
   let clock
   let heartbeat
   const reservations = new Map()
+  const pageMessages = collectPageMessages()
   let subscription
   let transition
   let failed = false
@@ -76,11 +77,13 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       // A browser launch cannot be interrupted, so check before creating the page and again before navigation.
       signal.throwIfAborted()
       page = await browser.newPage({ viewport: config.viewport, deviceScaleFactor: config.scale, storageState: config.storageState })
+      pageMessages.watch(page)
       signal.throwIfAborted()
       await raceAbort(waitForReady(page, flow, config, signal), signal)
       signal.throwIfAborted()
       await page.mouse.move(trace.initialPointer.x, trace.initialPointer.y)
     } else {
+      pageMessages.watch(page)
       await assertPageGeometry(page, config, signal)
     }
 
@@ -131,6 +134,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
         await assertPageGeometry(next, config, flowSignal)
         flowSignal.throwIfAborted()
         if (next !== initialPage && !reservations.has(next)) reservations.set(next, reservePage(next))
+        pageMessages.watch(next)
         try {
           await stopSubscription({ allowClosed: true })
           flowSignal.throwIfAborted()
@@ -185,15 +189,17 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     // A writer failure during cleanup must not replace the initiating failure.
     const failure = signal.aborted ? signal.reason : error
     const recordingTime = clock === undefined ? undefined : Math.max(0, secondsSince(clock))
+    const messages = pageMessages.report(clock)
     const [capturePath, screenshotPath] = await Promise.all([
       savePartialCapture(),
       // A frame size change or a capture write error also aborts signal; only caller cancellation skips this.
       config.runDirectory && page && !callerSignal?.aborted ? saveFailureScreenshot(page, files.screenshot, callerSignal) : undefined,
     ])
     if (callerSignal?.aborted) throw callerSignal.reason
-    throw await addDiagnostics(failure, { flow: config.flow, recordingTime, capturePath, screenshotPath })
+    throw await addDiagnostics(failure, { flow: config.flow, recordingTime, ...(messages.length && { pageMessages: messages }), capturePath, screenshotPath })
   } finally {
     for (const release of reservations.values()) release()
+    pageMessages.stop()
     clearInterval(heartbeat)
     await capture?.stop().catch(() => {})
     // A shutdown error must not hide the flow failure.

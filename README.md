@@ -78,7 +78,7 @@ Pass `--progress` to `record` or `scenes` to see the current phase, elapsed capt
 
 ### Keep run files and diagnose failures
 
-Use `--run-dir .traceframe/runs/name` (`runDirectory` in the API) to keep the raw capture (including a partial capture if the flow fails during recording) and the FFmpeg filter file. A narrated take also keeps its narration (`narration.wav`) and caption images (`caption-<n>.png`). An interrupted or failed capture can be incomplete; a retained file is not proof that recording finalized successfully. On a preparation or recording failure, Traceframe also tries to save a viewport screenshot as `failure.png`. Keep that directory out of Git, because captures and screenshots can contain private page data.
+Use `--run-dir .traceframe/runs/name` (`runDirectory` in the API) to keep the raw capture (including a partial capture if the flow fails during recording) and the FFmpeg filter file. A narrated take also keeps its narration (`narration.wav`) and caption images (`caption-<n>.png`). An interrupted or failed capture can be incomplete; a retained file is not proof that recording finalized successfully. On a preparation or recording failure, Traceframe also tries to save a viewport screenshot as `failure.png`. On any failure but cancellation, it saves the error and its [diagnostics](#errors-and-cancellation) as `failure.json`. A failure found before the run directory is made saves none, such as an invalid option, a flow file that does not load or a missing audio file. Keep that directory out of Git, because captures, screenshots and `failure.json` can contain private page data.
 
 When available, failure output includes the error code, flow-file locations, elapsed recording time, and paths to artifacts saved for that attempt. Without `--run-dir`, temporary captures are removed and no failure screenshot is saved. See [diagnosing a failed take](docs/recording-flows.md#diagnose-a-failed-take).
 
@@ -288,7 +288,7 @@ npx traceframe record --url http://localhost:3000 --flow ./flow.mjs \
 
 The input must be a local file, such as WAV, MP3, M4A or audio WebM. Static inputs are checked before browser recording, so a missing file or missing audio stream cannot waste a take (`AUDIO_INVALID`). After capture, an audio start at or after the video's end rejects with `AUDIO_OUTSIDE_VIDEO`. A negative offset that discards the entire source produces a silent audio track.
 
-Traceframe reads the file without modifying or deleting it; use an input path different from the output and the reserved files in `runDirectory` (`capture.mkv`, legacy `capture.webm`, `render.filter`, `failure.png`, `narration.wav`). Keep recordings in an ignored directory.
+Traceframe reads the file without modifying or deleting it; use an input path different from the output and the reserved files in `runDirectory` (`capture.mkv`, legacy `capture.webm`, `render.filter`, `failure.png`, `failure.json`, `narration.wav`). Keep recordings in an ignored directory.
 
 For audio recorded alongside the flow, supply an async function instead. It runs once after successful capture and post-roll, before rendering, so it can finalize the external recorder and return its file. `startedAt` is the first video frame's timestamp in epoch milliseconds:
 
@@ -318,8 +318,10 @@ When available, `error.diagnostics` contains:
 | --- | --- |
 | `flowLocations` | Locations in the supplied flow file, as `{ file, line, column }` objects with an absolute path and 1-based line/column. Empty for a callback or when the error stack has no matching frame. |
 | `recordingTime` | Elapsed seconds from the first captured frame for a capture-stage failure, measured before collecting failure artifacts. Omitted before the first frame and for later rendering failures. |
+| `pageMessages` | The page's last five console errors and uncaught exceptions before a capture-stage failure, oldest first, as `{ kind, text, at }` objects. `kind` is `console` or `exception`. Chromium logs each failed load, HTTP error and refused connection as a console error, and the text then names its URL. In each word that holds a colon or a slash, as a URL does, everything after the first `?` or `#` is removed, since a query or fragment can hold a token. With an `@`, as before a user name and password, everything after the scheme is removed, unless the `@` starts a path segment, as in `/@vite/client`. The text ends at `data:`, where a data URL starts, since its data can hold anything; a word such as `metadata:` ends it too. `at` is seconds from the first captured frame, omitted before it. Omitted when there were none. |
 | `capturePath` | Absolute path to the retained raw capture, only when `runDirectory` was supplied and saving succeeded. |
 | `screenshotPath` | Absolute path to the saved failure screenshot, only when `runDirectory` was supplied and the screenshot succeeded. |
+| `failurePath` | Absolute path to `failure.json`, which holds the error's `code`, `message` and these diagnostics, only when `runDirectory` was supplied and saving succeeded. |
 
 A flow timeout may have no flow location because it is raised outside the blocked operation. Screenshots are best effort and have a five-second collection budget. Partial captures are flushed before browser shutdown, with no fixed time limit so slower storage can finish. Diagnostic failures do not replace the original error.
 
