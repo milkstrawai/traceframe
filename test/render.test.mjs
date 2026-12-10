@@ -35,7 +35,8 @@ test('draws captions over the page and under the click pulses and cursor', () =>
   const captions = [{ path: 'one.png', start: 0.5, end: 1.5, x: 10, y: 20 }, { path: 'two.png', start: 2, end: 3.25, x: 30, y: 40 }]
   const { captureGraph, script } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 60, audio: { offset: 0 }, captions, overlayEofAction: 'pass' })
   assert.match(captureGraph, /fps=60$/)
-  assert.match(script, /^\[0:v\]null\[page0\];\[4:v\]format=yuva420p,setpts=PTS-STARTPTS\+0\.5\/TB\[caption0\];/)
+  assert.match(captureGraph, /format=yuv420p,colorspace=[^,]*,tpad=/)
+  assert.match(script, /^\[0:v\]null\[page0\];\[4:v\]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=PTS-STARTPTS\+0\.5\/TB\[caption0\];/)
   assert.match(script, /\[page0\]\[caption0\]overlay=x=10:y=20:eof_action=pass:format=yuv420:enable='between\(t,0\.5,1\.5\)'\[page1\]/)
   assert.match(script, /\[5:v\][^;]*\+2\/TB\[caption1\];\[page1\]\[caption1\]overlay=x=30:y=40:[^;]*'between\(t,2,3\.25\)'\[video0\]/)
   assert.ok(script.indexOf('[video0]') < script.indexOf('[click0]'))
@@ -69,6 +70,34 @@ test('shows a caption only while its line is spoken, at the nearest even pixel',
     const pixel = (x, y) => frames[12 * width * height + y * width + x]
     for (const [x, y] of [[32, 42], [71, 42], [32, 61], [71, 61]]) assert.ok(pixel(x, y) < 30, `inside at ${x}, ${y}`)
     for (const [x, y] of [[31, 50], [72, 50], [50, 41], [50, 62]]) assert.ok(pixel(x, y) > 225, `outside at ${x}, ${y}`)
+  } finally { await rm(directory, { recursive: true, force: true }) }
+})
+
+test('gives the page and the overlays drawn over it the same BT.709 colours', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-colours-'))
+  try {
+    const width = 160, height = 120, fps = 30
+    const rawPath = join(directory, 'capture.mkv'), page = join(directory, 'page.jpg'), image = join(directory, 'caption.png')
+    // A red page, as Chromium's JPEGs encode it, under a red caption image.
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=c=red:s=${width}x${height}`, '-frames:v', '1', '-pix_fmt', 'yuvj420p', page])
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=40x40', '-frames:v', '1', image])
+    const capture = createJpegCapture(rawPath, { width, height, fps, onError: assert.fail })
+    await capture.append({ data: await readFile(page), timestamp: 1000 })
+    await capture.stop(1500)
+    const output = join(directory, 'output.mp4')
+    await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg(),
+      trace: { initialPointer: { x: 150, y: 110 }, moves: [], clicks: [], end: 0.5 },
+      config: { video: { width, height, fps }, scale: 1, postRoll: 0, output },
+      captions: [{ path: image, start: 0, end: 0.5, x: 20, y: 20 }],
+    })
+    const pixels = join(directory, 'pixels.yuv')
+    await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-frames:v', '1', '-pix_fmt', 'yuv444p', '-f', 'rawvideo', pixels])
+    const frame = await readFile(pixels)
+    const yuv = (x, y) => [0, 1, 2].map(plane => frame[plane * width * height + y * width + x])
+    // Red in BT.709 at video range is Y 63, U 102, V 240; the BT.601 matrix would give Y 81, U 90.
+    for (const [x, y] of [[40, 40], [100, 80]]) {
+      yuv(x, y).forEach((value, plane) => assert.ok(Math.abs(value - [63, 102, 240][plane]) <= 2, `${['Y', 'U', 'V'][plane]} ${value} at ${x}, ${y}`))
+    }
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
