@@ -193,6 +193,14 @@ test('a cut copies whole groups of pictures from the take and encodes only the f
     assert.deepEqual([copied.indexOf(false), copied.lastIndexOf(false), copied.filter(Boolean).length], [30, 44, 150], name)
     await assertTones(result.output, [[0.25, 0], [1.9, 440], [2.6, 660], [5.9, 660]])
     await runCommand('ffmpeg', ['-v', 'error', '-xerror', '-i', result.output, '-f', 'null', '-'])
+    // The movie's summary gives the settings its take declared, so a movie made from it with a hold copies its pictures
+    // too. The earlier take's are only assumed, so the movie gives none, and the next assembly assumes them again.
+    assert.deepEqual([result.crf, result.encoderPreset], summary ? [encoder.crf, encoder.encoderPreset] : [undefined, undefined])
+    await writeFile(join(dir, name + '-movie.json'), JSON.stringify(result))
+    await writeFile(manifest, JSON.stringify({ output: name + '-held.mp4', scenes: [{ id: 'again', title: 'Again', take: name + '-movie.json', endHold: 1 }] }))
+    const held = await recordScenes({ manifest })
+    const movie = await frameHashes(result.output)
+    assert.deepEqual((await frameHashes(held.output)).slice(0, movie.length), movie, name)
   }
 })
 
