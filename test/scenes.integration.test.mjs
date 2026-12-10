@@ -171,12 +171,12 @@ test('a cut copies whole groups of pictures from the take and encodes only the f
   t.after(() => rm(dir, { recursive: true, force: true }))
   // A take from this release records its x264 settings. One from 0.12 does not, and used fast at CRF 18.
   for (const [name, encoder, summary] of [['current', encoderOptions({}), true], ['earlier', { crf: 18, encoderPreset: 'fast', encoderThreads: 0 }, false]]) {
-    // Encoded as Traceframe exports, with a keyframe every second. The tone is 440 Hz, 880 Hz through the cut and
-    // 660 Hz after it.
+    // Encoded as Traceframe exports, with a keyframe every second and chroma sited as in Chromium's JPEG frames,
+    // which takes keep on FFmpeg 5 to 7. The tone is 440 Hz, 880 Hz through the cut and 660 Hz after it.
     const input = join(dir, name + '.mp4')
     await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=6',
       '-f', 'lavfi', '-i', 'aevalsrc=0.3*sin(2*PI*if(lt(t\\,1.5)\\,440\\,if(lt(t\\,2)\\,880\\,660))*t):s=48000:d=6',
-      ...x264Args(encoder), '-g', '30', '-sc_threshold', '0', '-pix_fmt', 'yuv420p',
+      ...x264Args(encoder), '-x264-params', 'chromaloc=1', '-g', '30', '-sc_threshold', '0', '-pix_fmt', 'yuv420p',
       '-vf', 'setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709', '-c:a', 'aac', input])
     await writeFile(join(dir, name + '.json'), JSON.stringify({ output: input, width: 160, height: 120, fps: 30, duration: 6, audio: true,
       ...(summary && { crf: encoder.crf, encoderPreset: encoder.encoderPreset }) }))

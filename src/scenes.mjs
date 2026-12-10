@@ -16,6 +16,8 @@ import { checkScene as check, checkEdits, copyPlan, copyPoints, planScene } from
 
 // Summaries from Traceframe 0.12 and earlier leave out the x264 settings. Takes then used these unless told otherwise.
 const EARLIER_ENCODING = { crf: 18, encoderPreset: 'fast' }
+// H.264 numbers the places a chroma sample can sit in this order.
+const CHROMA_LOCATIONS = ['left', 'center', 'topleft', 'top', 'bottomleft', 'bottom']
 
 async function json(path) {
   return JSON.parse(await readFile(path, 'utf8'))
@@ -213,8 +215,13 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
             cardExecutable = browser
           }
           await titleImage(cardBrowser, png, scene, take, signal)
+          // A card is drawn rather than decoded from its take, so it is told where the take's chroma samples sit.
+          // Takes keep those of Chromium's JPEG frames on FFmpeg 5 to 7, and a different codec header would stop the
+          // movie copying.
+          const chroma = CHROMA_LOCATIONS.indexOf(media.chromaLocation)
           parts.push({ startFrame, endFrame, path: await videoPart(['-loop', '1', '-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
-            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709']) })
+            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+              ...(chroma < 0 ? [] : ['-x264-params', 'chromaloc=' + chroma])]) })
         } else if (kind === 'hold') {
           parts.push({ startFrame, endFrame, path: await videoPart(['-ss', String(from / fps), '-i', take.output], count, encoder, report(startFrame),
             ['-vf', 'trim=end_frame=1,tpad=stop_mode=clone:stop_duration=' + count / fps]) })

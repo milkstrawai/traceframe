@@ -62,13 +62,13 @@ export function x264Args({ crf = DEFAULTS.crf, encoderPreset = DEFAULTS.encoderP
 }
 
 export async function probeVideo(path, signal) {
-  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,avg_frame_rate,duration', '-of', 'json', path], { signal })
+  const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,width,height,avg_frame_rate,duration,chroma_location', '-of', 'json', path], { signal })
   const { streams } = JSON.parse(stdout)
   const video = streams.find(stream => stream.codec_type === 'video')
   if (!video) throw new TraceframeError('The rendered file has no video stream.', { code: 'OUTPUT_MISMATCH' })
   const [frames, seconds] = video.avg_frame_rate.split('/').map(Number)
   return { width: video.width, height: video.height, fps: frames / seconds, duration: Number(video.duration),
-    audio: streams.some(stream => stream.codec_type === 'audio') }
+    chromaLocation: video.chroma_location, audio: streams.some(stream => stream.codec_type === 'audio') }
 }
 
 export function checkVideo(media, { width = media.width, height = media.height, fps = media.fps, duration }, needsAudio) {
