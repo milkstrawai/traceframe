@@ -212,3 +212,47 @@ test('aborting during the post-roll stops at once and removes temporary files', 
     assert.deepEqual(await readdir(outputDirectory), [])
   })
 })
+
+// An empty voice model cache for the rest of the test, so a voice that starts downloads the model.
+async function emptyVoiceCache(t) {
+  const cache = await mkdtemp(join(tmpdir(), 'traceframe-voice-cache-'))
+  const previous = process.env.XDG_CACHE_HOME
+  process.env.XDG_CACHE_HOME = cache
+  t.after(async () => {
+    if (previous === undefined) delete process.env.XDG_CACHE_HOME
+    else process.env.XDG_CACHE_HOME = previous
+    await rm(cache, { recursive: true, force: true })
+  })
+}
+
+test('a take that fails while the voice still loads stops loading it', { timeout: 30_000 }, async (t) => {
+  // The voice model is still downloading, and would never finish, when the browser turns out to be missing.
+  await emptyVoiceCache(t)
+  t.mock.method(console, 'error', () => {})
+  t.mock.method(process.stderr, 'write', () => true)
+  let downloads = 0, stopped = 0
+  t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+    downloads++
+    return new Promise((resolve, reject) => {
+      const stop = () => { stopped++; reject(signal.reason) }
+      if (signal.aborted) stop()
+      else signal.addEventListener('abort', stop)
+    })
+  })
+  await withRecording(`export const voice = true\nexport default async ({ say }) => { await say('Hello.') }\n`, async ({ options, fixtures }) => {
+    await assert.rejects(record({ ...options, browser: join(fixtures, 'missing-chromium') }), { code: 'PLAYWRIGHT_RUNTIME_MISSING' })
+  })
+  assert.equal(downloads, 1)
+  assert.equal(stopped, 1)
+})
+
+test('a progress callback that throws stops the take before the voice starts', async (t) => {
+  await emptyVoiceCache(t)
+  let downloads = 0
+  t.mock.method(globalThis, 'fetch', async () => { downloads++; throw new Error('offline') })
+  const problem = new Error('progress failed')
+  await withRecording(`export const voice = true\nexport default async ({ say }) => { await say('Hello.') }\n`, async ({ options }) => {
+    await assert.rejects(record({ ...options, onProgress: ({ phase }) => { if (phase === 'prepare') throw problem } }), error => error === problem)
+  })
+  assert.equal(downloads, 0)
+})

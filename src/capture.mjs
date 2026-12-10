@@ -27,9 +27,13 @@ export function reservePage(page) {
   return () => activePages.delete(page)
 }
 
-export async function captureFlow({ config, flow, directory, page, narration, signal: callerSignal }) {
+// `voice`, when narrated, resolves to the narration (narration.mjs) while the browser opens; a voice that fails stops
+// the take before it starts.
+export async function captureFlow({ config, flow, directory, page, voice, signal: callerSignal }) {
   const captureErrors = new AbortController()
   const signal = callerSignal ? AbortSignal.any([callerSignal, captureErrors.signal]) : captureErrors.signal
+  voice?.catch(error => captureErrors.abort(error))
+  let narration
   const files = runFiles(directory)
   const rawPath = files.capture
   const trace = createTrace(flow.initialPointer)
@@ -80,6 +84,7 @@ export async function captureFlow({ config, flow, directory, page, narration, si
       await assertPageGeometry(page, config, signal)
     }
 
+    narration = await voice
     signal.throwIfAborted()
     capture = createJpegCapture(rawPath, { ...config.video, onPicture: stats.observePicture, onError: cause => captureErrors.abort(new TraceframeError(`Could not save capture: ${cause.message}`, { code: 'CAPTURE_FAILED', cause })) })
     const initialPage = page

@@ -108,3 +108,16 @@ for (const stage of ['launch', 'page creation']) {
     assert.deepEqual(calls, stage === 'launch' ? ['close'] : ['newPage', 'close'])
   })
 }
+
+test('a voice that fails while the page gets ready stops the take before capture', { timeout: 10_000 }, async (t) => {
+  const failure = new Error('voice failed'), calls = []
+  const page = {
+    setDefaultTimeout() {},
+    async goto() { calls.push('goto'); await new Promise(() => {}) },
+    screencast: { async start() { calls.push('screencast') } },
+  }
+  t.mock.method(chromium, 'launch', async () => ({ async newPage() { return page }, async close() { calls.push('close') } }))
+  const voice = new Promise((resolve, reject) => setTimeout(() => reject(failure), 50))
+  await assert.rejects(captureFlow({ directory: tmpdir(), voice, config: { ...config, gpu: 'off', readyTimeout: 30 }, flow: {} }), error => error === failure)
+  assert.deepEqual(calls, ['goto', 'close'])
+})

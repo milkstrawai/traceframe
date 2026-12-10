@@ -53,16 +53,20 @@ async function recordFlow({ config, flow, signal, page }) {
   await mkdir(directory, { recursive: true })
 
   let capture
+  let voice
   let narration
   let failed = false
+  // Stops the voice's start when the take fails first.
+  const voiceStop = new AbortController()
   try {
-    // Voice starts before the browser, so a missing package or a failed model download cannot waste a take.
-    if (flow.voice) {
-      config.onProgress?.({ phase: 'voice' })
-      narration = await startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal })
-    }
+    // The voice loads while the browser opens and the page gets ready. The take starts once both are done, so a
+    // missing package or a failed model download still cannot waste one. Progress is reported before it starts, so a
+    // callback that throws cannot leave it without a handler.
+    if (flow.voice) config.onProgress?.({ phase: 'voice' })
     config.onProgress?.({ phase: 'prepare' })
-    capture = await captureFlow({ config, flow, directory, signal, page, narration })
+    if (flow.voice) voice = startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal: signal ? AbortSignal.any([signal, voiceStop.signal]) : voiceStop.signal })
+    capture = await captureFlow({ config, flow, directory, signal, page, voice })
+    narration = await voice
     const { rawPath, trace } = capture
     // Before the narration is written, so audio returned at its path is refused rather than overwritten.
     if (typeof config.audio === 'function') {
@@ -105,13 +109,14 @@ async function recordFlow({ config, flow, signal, page }) {
     }
   } catch (error) {
     failed = true
+    voiceStop.abort()
     if (signal?.aborted) throw signal.reason
     if (capture && config.runDirectory) {
       await addDiagnostics(error, { flow: config.flow, capturePath: await retainedFile(capture.rawPath) })
     }
     throw signal?.aborted ? signal.reason : error
   } finally {
-    await narration?.close()
+    await (await voice?.catch(() => undefined))?.close()
     if (!config.runDirectory) {
       const cleanup = rm(directory, { recursive: true, force: true })
       if (failed) await cleanup.catch(() => {})
