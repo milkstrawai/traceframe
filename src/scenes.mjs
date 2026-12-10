@@ -217,10 +217,10 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
           await titleImage(cardBrowser, png, scene, take, signal)
           // A card is drawn rather than decoded from its take, so it is told where the take's chroma samples sit.
           // Takes keep those of Chromium's JPEG frames on FFmpeg 5 to 7, and a different codec header would stop the
-          // movie copying.
+          // movie copying. Its picture's colours are converted once, then the frame is repeated.
           const chroma = CHROMA_LOCATIONS.indexOf(media.chromaLocation)
-          parts.push({ startFrame, endFrame, path: await videoPart(['-loop', '1', '-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
-            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+          parts.push({ startFrame, endFrame, path: await videoPart(['-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
+            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,tpad=stop_mode=clone:stop=' + (count - 1),
               ...(chroma < 0 ? [] : ['-x264-params', 'chromaloc=' + chroma])]) })
         } else if (kind === 'hold') {
           parts.push({ startFrame, endFrame, path: await videoPart(['-ss', String(from / fps), '-i', take.output], count, encoder, report(startFrame),
