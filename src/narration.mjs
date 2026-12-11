@@ -9,6 +9,8 @@ import { guessFromText, wordIndex, wordStart } from './word-timing.mjs'
 
 // Quiet after a line before say() returns.
 const GAP = 0.3
+// How long after a line and its action ends their result may take to show on the page, in seconds.
+const SETTLE = 1
 
 // The lines a flow says. `speak(text)` resolves to a line's Float32 samples at `rate`, and `drawCaptions` saves the
 // caption images (see captions.mjs).
@@ -32,7 +34,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const stop = new AbortController()
       const signal = flowSignal ? AbortSignal.any([flowSignal, stop.signal]) : stop.signal
       const sleepUntil = (seconds, options) => delay(Math.max(0, seconds - secondsSince(clock)) * 1000, undefined, { signal, ...options })
-      const line = { text, caption, captionText, avoid }
+      const line = { text, caption, captionText, avoid, calledAt, acted: typeof during === 'function' || index !== undefined }
       const action = Promise.resolve().then(during).finally(() => {
         if (typeof during === 'function') line.actionEndedAt = secondsSince(clock)
       })
@@ -91,7 +93,9 @@ export function createNarration({ rate, speak, drawCaptions }) {
   }
 
   // After the take: the narration track, and with `captions`, one caption image per line and where it goes.
-  async function finish({ directory, trace, viewport, scale, captions, signal }) {
+  // `pictures` gives the new page pictures by time, { at } in seconds from the first frame, and `changes` where the
+  // page changed for each caption (see renderLabels).
+  async function finish({ directory, trace, pictures, changes, viewport, scale, captions, signal }) {
     if (!lines.length) {
       console.error('traceframe: Voice was enabled but the flow spoke no lines. Call say() to record a voice-over.')
       return {}
@@ -99,20 +103,40 @@ export function createNarration({ rate, speak, drawCaptions }) {
     const track = new Float32Array(Math.max(...lines.map((line) => Math.round(line.start * rate) + line.samples.length)))
     for (const line of lines) track.set(line.samples, Math.round(line.start * rate))
     // The result, captions and audio mix all use the same intervals on the recording clock.
-    const spoken = lines.map(({ text, captionText, start, samples, actionEndedAt, click }, index) => {
+    const spoken = lines.map((line, index) => {
+      const { text, captionText, start, samples, actionEndedAt, click } = line
       const end = start + samples.length / rate
       const overrun = Math.max(0, Math.round(((actionEndedAt ?? end) - end) * 1000) / 1000)
       if (overrun > 0) console.error(`traceframe: The during action for narration line ${index + 1} finished ${overrun} s after the line ended.`)
-      return { text, start, end, overrun, ...(click && { click }), ...(captionText !== undefined ? { captionText } : {}) }
+      const unchanged = unchangedPage(line, end, trace, pictures)
+      if (unchanged) {
+        console.error(`traceframe: Narration line ${index + 1} ran an action, but the page did not change from ${Math.max(0, unchanged.from).toFixed(1)} s to ${unchanged.until.toFixed(1)} s. Check that the action worked.`)
+      }
+      return { text, start, end, overrun, ...(click && { click }), ...(captionText !== undefined ? { captionText } : {}), ...(unchanged && { pageUnchanged: true }) }
     })
     const audio = { path: runFiles(directory).narration, spoken }
     await runCommand('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', String(rate), '-ac', '1', '-i', 'pipe:0', '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', audio.path], { signal, input: new Uint8Array(track.buffer) })
     if (!captions) return { audio }
 
     const labels = spoken.map((line, i) => ({ ...line, position: lines[i].caption, avoid: lines[i].avoid }))
-    const overlays = await renderLabels({ labels, draw: drawCaptions, directory, prefix: 'caption', viewport, scale, trace, signal })
+    const overlays = await renderLabels({ labels, draw: drawCaptions, changes, directory, prefix: 'caption', viewport, scale, trace, signal })
     return { audio, captions: overlays }
   }
 
   return { narrator, finish, lines }
+}
+
+// When a line's action left the page as it was: no new picture from its first press, or from its start if it pressed
+// nothing, until SETTLE seconds after the line and its action end. A line whose action used a pointer or scroll helper
+// but clicked nothing is not judged, since pointing at something need not change the page; Traceframe cannot see key
+// presses. Presses and pointer use count while the action runs; the first picture, from before anything happened,
+// never counts.
+function unchangedPage(line, end, trace, pictures) {
+  if (!line.acted) return undefined
+  const actionEnd = Math.max(line.actionEndedAt ?? -Infinity, line.click?.at ?? -Infinity)
+  const during = ({ at }) => at >= line.calledAt && at <= actionEnd
+  const pressed = trace.clicks.find(during)
+  if (!pressed && trace.targets.some(during)) return undefined
+  const from = pressed?.at ?? line.calledAt, until = Math.max(end, actionEnd) + SETTLE
+  return pictures.some(({ at }, index) => index > 0 && at > from && at <= until) ? undefined : { from, until }
 }

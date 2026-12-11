@@ -59,7 +59,9 @@ test('compares the action completion with the mixed audio interval, even during 
   await say('Short.', () => {})
   // The synced click delays this line well past the end of its during action.
   await say('Short.', { click: {}, on: 'Short', duration: 0.4, during: () => delay(220) })
-  const { audio: { spoken } } = await narration.finish({ directory, captions: false })
+  // The page changed throughout, so only the overrun is reported.
+  const pictures = Array.from({ length: 50 }, (_, index) => ({ at: index / 10 }))
+  const { audio: { spoken } } = await narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), pictures, captions: false })
   assert.equal(spoken.length, 3)
   assert.ok(spoken[0].overrun > 0.1)
   assert.ok(Math.abs(spoken[0].end + spoken[0].overrun - finished) < 0.02)
@@ -178,7 +180,11 @@ test('lays the lines out on one track and places each caption', async () => {
     await say('Two.', { caption: 'bottom', captionText: '2' })
     await say('Three.')
     const viewport = { width: 1280, height: 800 }
-    const { audio, captions } = await narration.finish({ directory, trace, viewport, scale: 2, captions: true })
+    // Where the page changed is asked for each caption whose position is not fixed.
+    let asked
+    const changes = async (intervals) => { asked = intervals; return intervals.map(() => undefined) }
+    const { audio, captions } = await narration.finish({ directory, trace, changes, viewport, scale: 2, captions: true })
+    assert.deepEqual(asked, [{ start: audio.spoken[0].start, end: audio.spoken[0].end }, undefined, { start: audio.spoken[2].start, end: audio.spoken[2].end }])
 
     assert.deepEqual(drawn, { texts: ['One.', '2', 'Three.'], viewport, scale: 2, paths: captions.map((caption) => caption.path) })
     assert.deepEqual(captions.map(({ x, y }) => ({ x, y })), [{ x: 752, y: 1382 }, { x: 952, y: 1382 }, { x: 952, y: 16 }])
@@ -198,6 +204,61 @@ test('lays the lines out on one track and places each caption', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('flags a line whose action left the page unchanged, from its first press until a second after it', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-unchanged-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const warn = t.mock.method(console, 'error', () => {})
+  const texts = ['Press a key.', 'Press the next.', 'Point at it.', 'Click it.', 'Turn it blue.', 'Just talk.', 'Wait for it.', 'Wait longer.']
+  const { narration, say, clock } = setup({ clips: Object.fromEntries(texts.map(text => [text, clip(0, 0.1)])) })
+  const trace = createTrace({ x: 0, y: 0 })
+  const now = () => secondsSince(clock)
+  await say(texts[0], () => {})
+  await say(texts[1], () => {})
+  await delay(1000)
+  // Pointing at something, with or without moving the pointer, is not judged.
+  await say(texts[2], () => { trace.targets.push({ at: now(), box: { x: 0, y: 0, width: 10, height: 10 } }) })
+  await say(texts[3], async () => { await delay(50); trace.clicks.push({ at: now() }) })
+  await delay(1000)
+  await say(texts[4], () => {})
+  // A click after the line is not its own.
+  trace.clicks.push({ at: now() })
+  // A line with no action is not judged.
+  await say(texts[5])
+  await say(texts[6], () => {})
+  await delay(1000)
+  await say(texts[7], () => {})
+  const [first, , , click, blue, , slow, slower] = narration.lines
+  const end = line => line.start + line.samples.length / RATE
+  const pictures = [
+    // The first frame, before anything happened.
+    0,
+    // The second line's result, after the first line's second is up.
+    end(first) + 1.2,
+    // A hover change just before the press, and nothing after it.
+    trace.clicks[0].at - 0.01,
+    // The blue page, before the click that followed its line.
+    blue.calledAt + 0.05,
+    // Results 0.8 and 1.5 seconds after their lines.
+    end(slow) + 0.8, end(slower) + 1.5,
+  ].map(at => ({ at }))
+  assert.ok(click.calledAt <= pictures[2].at && pictures[3].at < trace.clicks[1].at)
+  const { audio: { spoken } } = await narration.finish({ directory, trace, pictures, captions: false })
+  assert.deepEqual(spoken.map(line => line.pageUnchanged), [true, undefined, undefined, true, undefined, undefined, undefined, true])
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments[0].match(/line (\d+) ran an action, but the page did not change/)?.[1]), ['1', '4', '8'])
+})
+
+test("the first frame is never a change, even when the take's clock runs ahead of Node's", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-unchanged-first-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  t.mock.method(console, 'error', () => {})
+  // The first frame's time is Chromium's, here 50 ms ahead, so the first line is called "before" it.
+  const { narration, say } = setup({ clips: { 'Press a key.': clip(0, 0.1) }, elapsed: -0.05 })
+  await say('Press a key.', () => {})
+  assert.ok(narration.lines[0].calledAt < 0)
+  const { audio: { spoken } } = await narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), pictures: [{ at: 0 }], captions: false })
+  assert.equal(spoken[0].pageUnchanged, true)
 })
 
 test('a line said as the take begins starts at the first frame, even when that frame came from a clock ahead of Node', async () => {
@@ -224,7 +285,8 @@ test('stops drawing captions when the recording is cancelled', async () => {
     }
     const { narration, say } = setup({ clips: { 'One.': clip(0, 0.2) }, drawCaptions })
     await say('One.')
-    const finishing = narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), viewport: { width: 320, height: 240 }, scale: 1, captions: true, signal: cancel.signal })
+    const changes = async (intervals) => intervals.map(() => undefined)
+    const finishing = narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), changes, viewport: { width: 320, height: 240 }, scale: 1, captions: true, signal: cancel.signal })
     await assert.rejects(finishing, { name: 'AbortError' })
   } finally {
     await rm(directory, { recursive: true, force: true })

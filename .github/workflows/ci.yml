@@ -85,5 +85,5 @@ jobs:
       - run: apt-get update && apt-get install --yes ffmpeg
       - run: npm ci
       - run: npx playwright install --with-deps --only-shell chromium
-      - name: Verify rendering, audio, scene assembly and whole-take review
-        run: node --test --test-concurrency=2 test/jpeg-capture.test.mjs test/render.test.mjs test/sparse-render.test.mjs test/audio.integration.test.mjs test/scenes.integration.test.mjs test/review.integration.test.mjs
+      - name: Verify rendering, audio, scene assembly, whole-take review and page changes
+        run: node --test --test-concurrency=2 test/jpeg-capture.test.mjs test/render.test.mjs test/sparse-render.test.mjs test/audio.integration.test.mjs test/scenes.integration.test.mjs test/review.integration.test.mjs test/page-changes.test.mjs

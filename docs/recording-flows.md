@@ -136,7 +136,7 @@ Set a Playwright timeout explicitly when an individual operation may exceed its 
 
 For a narrated video, use [`say()`](../README.md#add-a-voice-over). The speech sets the reading time. Run actions in `during`, and use `captionText` for names that need a different spoken spelling.
 
-In a silent walkthrough, `caption()` burns the text into the export for its `duration`, which defaults to 2 seconds. Allow about 12 characters per second and at least 2.5 seconds to read. When a caption introduces an action, show it, pause for reading, perform the action, then hold the result for 2.5–4 seconds. Use `avoid` to keep a visible result clear, or set an explicit top or bottom position. The summary includes the caption's start and end times.
+In a silent walkthrough, `caption()` burns the text into the export for its `duration`, which defaults to 2 seconds. Allow about 12 characters per second and at least 2.5 seconds to read. When a caption introduces an action, show it, pause for reading, perform the action, then hold the result for 2.5–4 seconds. A caption keeps clear of what changed on the page, such as a menu that opened. Use `avoid` to name the result it should keep clear first, or set an explicit top or bottom position. The summary includes the caption's start and end times.
 
 ```js
 await click(page.getByRole('button', { name: 'Save' }))
@@ -174,7 +174,7 @@ The two `Emulation` calls set the locale that `navigator.language`, `Intl`, and 
 
 Use `--preset draft` while writing the flow and the default preset for the final video.
 
-While writing the flow, pass `--run-dir` with an ignored folder, such as `.traceframe/runs/demo`. Use a separate directory for each take. A failed take keeps its partial `capture.mkv` when available and attempts a viewport screenshot, `failure.png`. An interrupted capture may be incomplete. The raw capture has no added cursor overlay and may include repeated final frames after the failure time.
+While writing the flow, pass `--run-dir` with an ignored folder, such as `.traceframe/runs/demo`. Use a separate directory for each take. A failed take keeps its partial `capture.mkv` when available, attempts a viewport screenshot, `failure.png`, and saves the error with its diagnostics as `failure.json`. An interrupted capture may be incomplete. The raw capture has no added cursor overlay and may include repeated final frames after the failure time.
 
 A failed take may already have submitted real jobs, so reset demo data before recording again. Check the finished file for decode errors:
 
@@ -253,11 +253,13 @@ The CLI keeps the original error message and adds available context on standard 
 traceframe: [FLOW_FAILED] Expected the Saved status.
   Flow: /project/review.mjs:18:9
   Recording time: 12.35 s
+  Page at 11.80 s, console error: Failed to load resource: net::ERR_CONNECTION_REFUSED (http://localhost:3000/api/invoices)
   Capture: /project/.traceframe/runs/demo/capture.mkv
   Screenshot: /project/.traceframe/runs/demo/failure.png
+  Details: /project/.traceframe/runs/demo/failure.json
 ```
 
-Inspect the reported screenshot, then the capture near the reported time if needed. The time is measured from the first captured frame before diagnostic collection; it is not the raw file's duration. Correct the locator or application check and reset demo data before retrying.
+The `Page` lines are the page's last five console errors and uncaught exceptions, which often explain a step that waited in vain: an API that was not running, or a dev server that refused the page's own connection. Chromium reports each failed load as a console error, which then names its URL. `failure.json` holds the same report for a script to read. Inspect the reported screenshot, then the capture near the reported time if needed. The time is measured from the first captured frame before diagnostic collection; it is not the raw file's duration. Correct the locator or application check and reset demo data before retrying.
 
 Only paths saved for the current attempt are reported. A closed or unresponsive page may prevent a screenshot or capture from being saved. Errors before the first frame have no recording time, and a flow timeout may have no source location. Without `--run-dir`, flow locations and timing are still reported when available, but temporary captures are removed and no failure screenshot is saved. The API exposes the same context through [`error.diagnostics`](../README.md#errors-and-cancellation).
 
@@ -373,7 +375,7 @@ Run `traceframe scenes demo.json` to record missing scenes sequentially and asse
 
 The manifest can mix new recordings and saved Traceframe summaries with matching dimensions and FPS. Keep an archived MP4 beside its summary. Completed takes survive interruption and failed assembly. Changes to the recording options or the flow file select a fresh take. Change `appBuild` or request a retake when the app, imported helpers or fixtures change. Changing chapter titles or scene order reuses the takes. Older takes remain in the project directory for review. A truthy `record.runDirectory` keeps raw files under that take's own `raw/` directory, including on failure. Set `defaults.crf`, `defaults.encoderPreset` and `defaults.encoderThreads` to control the x264 encoding.
 
-The movie copies each take's video: a whole take, or across a cut, every whole group of pictures between keyframes. Only title cards, holds and the frames between a cut and the nearest keyframe are encoded, with the `crf` and `encoderPreset` in their take's summary, so they join the copied video. When fewer than three frames lie between a cut and that keyframe, the next group is encoded with them. A summary from Traceframe 0.12 or earlier has neither setting, so Traceframe assumes its take used the manifest's settings or, without them, CRF 18 and `fast`, the defaults then. A cut take whose frames are off the frame clock, such as a variable-frame-rate recording from elsewhere, is encoded in full. When codec headers or decode timing still differ, Traceframe joins the decoded frames and encodes the master with the project defaults.
+The movie copies each take's video: a whole take, or across a cut, every whole group of pictures between keyframes. Only title cards, holds and the frames between a cut and the nearest keyframe are encoded, with the `crf` and `encoderPreset` in their take's summary, so they join the copied video. When fewer than three frames lie between a cut and that keyframe, the next group is encoded with them. A summary from Traceframe 0.12 or earlier has neither setting, so Traceframe assumes its take used the manifest's settings or, without them, CRF 18 and `fast`, the defaults then. A cut take whose frames are off the frame clock, such as a variable-frame-rate recording from elsewhere, is encoded in full. When codec headers or decode timing still differ, Traceframe joins the decoded frames and encodes the master with the project defaults. The movie's summary gives `crf` and `encoderPreset` when the whole movie has them: the project's when it was encoded in full, or else those every take's summary gives, when they are the same. So a movie used as a take in another assembly is copied too. A movie of takes with different or unknown settings has neither.
 
 ### Cut waits and hold the result
 
@@ -383,4 +385,10 @@ Mark the start and end of a backend wait with `mark('waiting')` and `mark('ready
 
 Run `traceframe review .traceframe/walkthrough.json` or call `reviewTake({ summary, signal })` for a JSON cue list and intervals to inspect. Review compares the movie against the summary’s duration on the frame clock, its recorded dimensions and FPS when supplied, and any promised audio stream. A mismatch returns a `media-mismatch` finding with an empty cue list. A mismatch or decode error gives the CLI a failing exit status.
 
-Review decodes the matched MP4 and flags audio below −40 dB for four seconds and near-black or near-white pictures for 0.3 seconds. It also flags chapters with less than 1.5 seconds of reading time after a caption appears, narration ends, or a click or mark occurs, whichever comes last. Time on a held caption counts. A `short-title-card` finding marks a title card shown for less than its title's reading time, with that `minimum` in seconds. A `choppy-scroll` finding repeats each entry of the summary's `choppyScrolls`; assembled scenes carry them on the movie's timeline. Title cards are left out: a blank picture or silence that runs on past a card counts from the card's edge, if it still lasts that long. Intentional pauses and mostly white pages can still meet the thresholds. Use the cue number with the cue review example to see the neighboring frames and hear the transition.
+Review decodes the matched MP4 and flags these:
+
+- Near-black or near-white pictures that last 0.3 seconds: at least 99.8% of the picture, so a sparse page is not one.
+- Flashes, `white-flash` or `black-flash`: from 2 frames to a second whose near-white or near-black share of the picture rises at least 50 points above the frame before them, then falls at least 50 points below their highest. A dark page that shows white between pages is one.
+- Audio below −40 dB for four seconds while the picture also stays still, since a flow may type or point without narration.
+
+It also flags chapters with less than 1.5 seconds of reading time after a caption appears, narration ends, or a click or mark occurs, whichever comes last. Time on a held caption counts. A `short-title-card` finding marks a title card shown for less than its title's reading time, with that `minimum` in seconds. A `choppy-scroll` finding repeats each entry of the summary's `choppyScrolls`, and a `page-unchanged` finding each narration line marked `pageUnchanged`, with its `line` number; assembled scenes carry them on the movie's timeline. Title cards are left out: a blank picture or silence that runs on past a card counts from the card's edge, if it still lasts that long. Intentional pauses and nearly empty pages can still meet the thresholds. Use the cue number with the cue review example to see the neighboring frames and hear the transition.

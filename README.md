@@ -72,13 +72,13 @@ traceframe scenes demo.json --retake checkout --progress > .traceframe/walkthrou
 traceframe review .traceframe/walkthrough.json
 ```
 
-`recordScenes({ manifest, output, retake, onProgress, signal })` and `reviewTake({ summary, signal })` provide the same operations in JavaScript. The review lists cues and timestamps for blank screens, silence, short reading holds, title cards too brief to read and choppy scrolls. Title cards themselves are not reported as blank or silent. See the [scene manifest example](docs/recording-flows.md#assemble-scenes-and-retake-one-chapter).
+`recordScenes({ manifest, output, retake, onProgress, signal })` and `reviewTake({ summary, signal })` provide the same operations in JavaScript. The review lists cues and timestamps for blank screens and flashes, silence over a still picture, short reading holds, title cards too brief to read, choppy scrolls and narrated actions that left the page unchanged. Title cards themselves are not reported as blank or silent. See the [scene manifest example](docs/recording-flows.md#assemble-scenes-and-retake-one-chapter).
 
 Pass `--progress` to `record` or `scenes` to see the current phase, elapsed capture time, scene ID during a batch, and encoded seconds during export on stderr. Standard output remains the JSON result. During `scenes`, warnings from a scene's recording start with its ID, such as `traceframe: checkout: The scroll at 2.4 s received …`. The recording and scene APIs accept a synchronous `onProgress(event)` callback. Before recording on a new machine, `traceframe prepare-voice` (`prepareVoice({ signal })` in JavaScript) downloads and loads the pinned voice model and exits.
 
 ### Keep run files and diagnose failures
 
-Use `--run-dir .traceframe/runs/name` (`runDirectory` in the API) to keep the raw capture (including a partial capture if the flow fails during recording) and the FFmpeg filter file. A narrated take also keeps its narration (`narration.wav`) and caption images (`caption-<n>.png`). An interrupted or failed capture can be incomplete; a retained file is not proof that recording finalized successfully. On a preparation or recording failure, Traceframe also tries to save a viewport screenshot as `failure.png`. Keep that directory out of Git, because captures and screenshots can contain private page data.
+Use `--run-dir .traceframe/runs/name` (`runDirectory` in the API) to keep the raw capture (including a partial capture if the flow fails during recording) and the FFmpeg filter file. A narrated take also keeps its narration (`narration.wav`) and caption images (`caption-<n>.png`). An interrupted or failed capture can be incomplete; a retained file is not proof that recording finalized successfully. On a preparation or recording failure, Traceframe also tries to save a viewport screenshot as `failure.png`. On any failure but cancellation, it saves the error and its [diagnostics](#errors-and-cancellation) as `failure.json`. A failure found before the run directory is made saves none, such as an invalid option, a flow file that does not load or a missing audio file. Keep that directory out of Git, because captures, screenshots and `failure.json` can contain private page data.
 
 When available, failure output includes the error code, flow-file locations, elapsed recording time, and paths to artifacts saved for that attempt. Without `--run-dir`, temporary captures are removed and no failure screenshot is saved. See [diagnosing a failed take](docs/recording-flows.md#diagnose-a-failed-take).
 
@@ -117,7 +117,7 @@ The default function receives a Playwright `page`, an `AbortSignal` named `signa
 | `wait(seconds)` | Pause for reading time. |
 | `say(text, options)` | Speak a line and caption it; see [voice-over](#add-a-voice-over). |
 
-Use `avoid: resultLocator` with `say()` or `caption()` to keep the result visible. Caption placement uses the result’s bounds at the start of the line.
+Captions keep clear of what changed on the page while they show and just before; see [Add a voice-over](#add-a-voice-over). Use `avoid: resultLocator` with `say()` or `caption()` to keep a particular result visible. Caption placement uses the result’s bounds at the start of the line.
 
 A move takes 0.5 seconds by default. A click pauses on the target for 0.25 seconds (`dwell`) before pressing, and waits for a disabled target to become enabled. `click` and `hover` leave the pointer in place if it is already inside the target's box.
 
@@ -197,18 +197,24 @@ export default async function ({ page, click, say }) {
 | `during` | A function to run while the line is spoken, such as `() => click(open)`. Pass it as the second argument or as `{ during }`. `say()` returns when both are done, and rejects as soon as it fails; a line still being spoken is then left out. Lines are spoken one at a time, so a `say()` inside it is spoken after this line. |
 | `click`, `on` | Click a locator as the line says `on`: the first match of that word or words, ignoring case. `duration` and `dwell` work as for `click()`. |
 | `captionText` | Display different text while speaking the original line, for example `say('sixty-three cents', { captionText: '$0.63' })`. Word-synced clicks still match the spoken text. |
-| `avoid` | A visible result locator whose bounds the caption should keep clear when the line begins. An explicit caption position takes precedence. |
+| `avoid` | A visible result locator whose bounds the caption should keep clear when the line begins. It comes before what changed on the page; an explicit caption position takes precedence. |
 | `caption` | `'top'` or `'bottom'`, to fix where this line's caption goes. |
 
 Phonon gives no word timings, so Traceframe estimates where the word starts (within about 0.15 seconds in tests) and presses as it is said. If the pointer needs longer to reach the target than the line takes to reach the word, the line starts that much later.
 
 Phonon reads numbers and common abbreviations; if it mispronounces a name, spell it the way it sounds in the spoken line and use `captionText` for the correct spelling. Speech counts toward the flow timeout. The first narrated take downloads the 65 MB model into `~/.cache/traceframe` (`$XDG_CACHE_HOME/traceframe` when set); later takes need no network. `phonon-tts` is MIT or Apache-2.0, and the model is Apache-2.0.
 
-Each caption shows while its line is spoken, in the [recording guide's caption style](docs/recording-flows.md#add-captions-and-reading-time). It sits at the bottom, unless there it would cover the element the pointer is using or heading for, or the moving pointer, and the top would cover less. It cannot see what appears on its own, such as a toast; use `caption: 'top'` for that line. A long line gets smaller type; one too long to fit even then stops the recording with `INVALID_FLOW`. To turn captions off, export `voice = { captions: false }`.
+Each caption shows while its line is spoken, in the [recording guide's caption style](docs/recording-flows.md#add-captions-and-reading-time). It sits at the bottom, unless the top would cover less of, in turn:
+
+1. what changed on the page while it shows, such as a menu that opened or a list that filtered;
+2. what changed in the 3 seconds before, such as a toast;
+3. the element the pointer is using or heading for, or the moving pointer.
+
+A change too small to matter, such as a blinking caret, does not decide it, and neither does a change of about as much at either edge, such as a new page. Content that disappeared counts as a change too. A long line gets smaller type; one too long to fit even then stops the recording with `INVALID_FLOW`. To turn captions off, export `voice = { captions: false }`.
 
 With `recordPage`, pass `voice: true` or `voice: { captions: false }`. Voice uses Playwright's Chromium, or `CHROME_PATH` when set.
 
-With voice enabled, the CLI, `record()` and `recordPage()` include `lineCount` and a `lines` array in their recording summaries. The entries are in spoken order. Each contains `{ text, start, end, overrun }` and the supplied `captionText` when present. A word-timed click also includes `click: { word, at }` with the timestamp of the exported cursor pulse, sampled as Traceframe sends the press. Use these timestamps to [replay a cue from the exported MP4](docs/recording-flows.md#review-a-narration-cue-or-transition). Start and end are seconds from the first video frame and cover the synthesized audio, excluding the trailing pause. If a `during` action finishes after its line, `overrun` gives the extra seconds and Traceframe writes a warning to stderr. Otherwise `overrun` is zero. The summary includes `audio: true` once a line was spoken.
+With voice enabled, the CLI, `record()` and `recordPage()` include `lineCount` and a `lines` array in their recording summaries. The entries are in spoken order. Each contains `{ text, start, end, overrun }` and the supplied `captionText` when present. A word-timed click also includes `click: { word, at }` with the timestamp of the exported cursor pulse, sampled as Traceframe sends the press. Use these timestamps to [replay a cue from the exported MP4](docs/recording-flows.md#review-a-narration-cue-or-transition). Start and end are seconds from the first video frame and cover the synthesized audio, excluding the trailing pause. If a `during` action finishes after its line, `overrun` gives the extra seconds and Traceframe writes a warning to stderr. Otherwise `overrun` is zero. A line whose action left the page unchanged gets `pageUnchanged: true`, with a warning: no new page picture from its first press, or from its start if it pressed nothing, until a second after the line and its action end. That catches a step that silently failed, such as a shortcut the app ignored, while the narration says what should have happened. A line whose action used a pointer or scroll helper but clicked nothing is not judged, even if it also pressed keys: pointing at something need not change the page. A blinking caret or another steady animation hides a failure, since the page never stays unchanged, and so does a change from the next action within that second. A `during` that only waits for or checks a result already on screen is flagged; wait for it before the line instead. The warning numbers lines within the take; review numbers them across an assembled movie, as its cues do. The summary includes `audio: true` once a line was spoken.
 
 With [`audio`](#add-audio) as well, such as the page's own sound, the narration plays over it. While each line is spoken, the audio is turned down just enough to sit 18 dB below the voice, and stays down between lines less than a second apart. Audio already that quiet is left as it is, and audio is never turned up.
 
@@ -288,7 +294,7 @@ npx traceframe record --url http://localhost:3000 --flow ./flow.mjs \
 
 The input must be a local file, such as WAV, MP3, M4A or audio WebM. Static inputs are checked before browser recording, so a missing file or missing audio stream cannot waste a take (`AUDIO_INVALID`). After capture, an audio start at or after the video's end rejects with `AUDIO_OUTSIDE_VIDEO`. A negative offset that discards the entire source produces a silent audio track.
 
-Traceframe reads the file without modifying or deleting it; use an input path different from the output and the reserved files in `runDirectory` (`capture.mkv`, legacy `capture.webm`, `render.filter`, `failure.png`, `narration.wav`). Keep recordings in an ignored directory.
+Traceframe reads the file without modifying or deleting it; use an input path different from the output and the reserved files in `runDirectory` (`capture.mkv`, legacy `capture.webm`, `render.filter`, `failure.png`, `failure.json`, `narration.wav`). Keep recordings in an ignored directory.
 
 For audio recorded alongside the flow, supply an async function instead. It runs once after successful capture and post-roll, before rendering, so it can finalize the external recorder and return its file. `startedAt` is the first video frame's timestamp in epoch milliseconds:
 
@@ -318,8 +324,10 @@ When available, `error.diagnostics` contains:
 | --- | --- |
 | `flowLocations` | Locations in the supplied flow file, as `{ file, line, column }` objects with an absolute path and 1-based line/column. Empty for a callback or when the error stack has no matching frame. |
 | `recordingTime` | Elapsed seconds from the first captured frame for a capture-stage failure, measured before collecting failure artifacts. Omitted before the first frame and for later rendering failures. |
+| `pageMessages` | The page's last five console errors and uncaught exceptions before a capture-stage failure, oldest first, as `{ kind, text, at }` objects. `kind` is `console` or `exception`. Chromium logs each failed load, HTTP error and refused connection as a console error, and the text then names its URL. In each word that holds a colon or a slash, as a URL does, everything after the first `?` or `#` is removed, since a query or fragment can hold a token. With an `@`, as before a user name and password, everything after the scheme is removed, unless the `@` starts a path segment, as in `/@vite/client`. The text ends at `data:`, where a data URL starts, since its data can hold anything; a word such as `metadata:` ends it too. `at` is seconds from the first captured frame, omitted before it. Omitted when there were none. |
 | `capturePath` | Absolute path to the retained raw capture, only when `runDirectory` was supplied and saving succeeded. |
 | `screenshotPath` | Absolute path to the saved failure screenshot, only when `runDirectory` was supplied and the screenshot succeeded. |
+| `failurePath` | Absolute path to `failure.json`, which holds the error's `code`, `message` and these diagnostics, only when `runDirectory` was supplied and saving succeeded. |
 
 A flow timeout may have no flow location because it is raised outside the blocked operation. Screenshots are best effort and have a five-second collection budget. Partial captures are flushed before browser shutdown, with no fixed time limit so slower storage can finish. Diagnostic failures do not replace the original error.
 

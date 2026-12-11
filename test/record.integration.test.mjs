@@ -126,6 +126,34 @@ export default () => {}`
   })
 })
 
+test('a failed take names the page\'s latest errors and saves its diagnostics as failure.json', { timeout: 60_000 }, async () => {
+  const source = `export default async ({ page, wait }) => {
+  await page.evaluate(() => { console.error('Chart data is missing at https://api.example.test/chart?token=secret.'); document.body.append(Object.assign(new Image(), { src: 'missing.png' })) })
+  await page.evaluate(() => setTimeout(() => { throw new Error('Cannot read the invoice total.') }))
+  await wait(0.5)
+  await page.getByRole('button', { name: 'Save' }).click({ timeout: 500 })
+}`
+  await withRecording(source, async ({ options, fixtures }) => {
+    const runDirectory = join(fixtures, 'run')
+    let error
+    await assert.rejects(record({ ...options, runDirectory, viewportWidth: 320, viewportHeight: 200, scale: 1, fps: 30 }), (caught) => { error = caught; return true })
+    assert.equal(error.code, 'FLOW_FAILED')
+    const messages = error.diagnostics.pageMessages
+    assert.deepEqual(messages.map(({ kind }) => kind).sort(), ['console', 'console', 'exception'])
+    assert.ok(messages.some(({ kind, text }) => kind === 'console' && text === 'Chart data is missing at https://api.example.test/chart'))
+    assert.ok(messages.some(({ kind, text }) => kind === 'exception' && text === 'Cannot read the invoice total.'))
+    assert.ok(messages.some(({ kind, text }) => kind === 'console' && /^Failed to load resource: net::ERR_FILE_NOT_FOUND \(file:.*missing\.png\)$/.test(text)))
+    // Each happened after the first frame.
+    assert.ok(messages.every(({ at }) => at >= 0 && at < 5))
+    assert.equal(error.diagnostics.failurePath, join(runDirectory, 'failure.json'))
+    const saved = JSON.parse(await readFile(error.diagnostics.failurePath, 'utf8'))
+    assert.equal(saved.code, 'FLOW_FAILED')
+    assert.equal(saved.message, error.message)
+    assert.deepEqual(saved.pageMessages, messages)
+    assert.equal(saved.screenshotPath, join(runDirectory, 'failure.png'))
+  })
+})
+
 test('the flow timeout stops a flow that ignores its signal and removes temporary files', { timeout: 60_000 }, async () => {
   await withRecording('export default async () => { await new Promise(() => {}) }', async ({ options, temp, outputDirectory }) => {
     // The caller's deadline covers startup and shutdown; without the flow timeout, the flow would never end.
@@ -211,4 +239,48 @@ test('aborting during the post-roll stops at once and removes temporary files', 
     assert.deepEqual(await readdir(temp), [])
     assert.deepEqual(await readdir(outputDirectory), [])
   })
+})
+
+// An empty voice model cache for the rest of the test, so a voice that starts downloads the model.
+async function emptyVoiceCache(t) {
+  const cache = await mkdtemp(join(tmpdir(), 'traceframe-voice-cache-'))
+  const previous = process.env.XDG_CACHE_HOME
+  process.env.XDG_CACHE_HOME = cache
+  t.after(async () => {
+    if (previous === undefined) delete process.env.XDG_CACHE_HOME
+    else process.env.XDG_CACHE_HOME = previous
+    await rm(cache, { recursive: true, force: true })
+  })
+}
+
+test('a take that fails while the voice still loads stops loading it', { timeout: 30_000 }, async (t) => {
+  // The voice model is still downloading, and would never finish, when the browser turns out to be missing.
+  await emptyVoiceCache(t)
+  t.mock.method(console, 'error', () => {})
+  t.mock.method(process.stderr, 'write', () => true)
+  let downloads = 0, stopped = 0
+  t.mock.method(globalThis, 'fetch', (url, { signal }) => {
+    downloads++
+    return new Promise((resolve, reject) => {
+      const stop = () => { stopped++; reject(signal.reason) }
+      if (signal.aborted) stop()
+      else signal.addEventListener('abort', stop)
+    })
+  })
+  await withRecording(`export const voice = true\nexport default async ({ say }) => { await say('Hello.') }\n`, async ({ options, fixtures }) => {
+    await assert.rejects(record({ ...options, browser: join(fixtures, 'missing-chromium') }), { code: 'PLAYWRIGHT_RUNTIME_MISSING' })
+  })
+  assert.equal(downloads, 1)
+  assert.equal(stopped, 1)
+})
+
+test('a progress callback that throws stops the take before the voice starts', async (t) => {
+  await emptyVoiceCache(t)
+  let downloads = 0
+  t.mock.method(globalThis, 'fetch', async () => { downloads++; throw new Error('offline') })
+  const problem = new Error('progress failed')
+  await withRecording(`export const voice = true\nexport default async ({ say }) => { await say('Hello.') }\n`, async ({ options }) => {
+    await assert.rejects(record({ ...options, onProgress: ({ phase }) => { if (phase === 'prepare') throw problem } }), error => error === problem)
+  })
+  assert.equal(downloads, 0)
 })

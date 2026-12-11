@@ -217,10 +217,10 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
           await titleImage(cardBrowser, png, scene, take, signal)
           // A card is drawn rather than decoded from its take, so it is told where the take's chroma samples sit.
           // Takes keep those of Chromium's JPEG frames on FFmpeg 5 to 7, and a different codec header would stop the
-          // movie copying.
+          // movie copying. Its picture's colours are converted once, then the frame is repeated.
           const chroma = CHROMA_LOCATIONS.indexOf(media.chromaLocation)
-          parts.push({ startFrame, endFrame, path: await videoPart(['-loop', '1', '-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
-            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709',
+          parts.push({ startFrame, endFrame, path: await videoPart(['-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
+            ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,tpad=stop_mode=clone:stop=' + (count - 1),
               ...(chroma < 0 ? [] : ['-x264-params', 'chromaloc=' + chroma])]) })
         } else if (kind === 'hold') {
           parts.push({ startFrame, endFrame, path: await videoPart(['-ss', String(from / fps), '-i', take.output], count, encoder, report(startFrame),
@@ -261,7 +261,13 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
     check(Math.round(duration * fps) === frames, 'Assembled video length differs from the scene timeline.')
     signal?.throwIfAborted()
     await rename(movie, output)
-    return { output, width, height, fps, duration, chapters, marks, lines, ...(captions.length && { captions }), lineCount: lines.length,
+    // The movie's x264 settings, so an assembly that reuses it can copy it too: the project's when it was encoded in
+    // full, or else those every take's summary gives, when they are the same. Assumed settings are not passed on.
+    const first = selected[0].take
+    const declared = selected.every(({ take }) => take.crf != null && take.crf === first.crf && take.encoderPreset != null && take.encoderPreset === first.encoderPreset)
+    const encoding = pictures.encoder ?? (declared ? first : undefined)
+    return { output, width, height, fps, duration, ...(encoding && { crf: encoding.crf, encoderPreset: encoding.encoderPreset }),
+      chapters, marks, lines, ...(captions.length && { captions }), lineCount: lines.length,
       ...(choppyScrolls.length && { choppyScrolls }), ...(audio && { audio }) }
   } finally {
     try { await cardBrowser?.close() } finally { await rm(scratch, { recursive: true, force: true }) }
@@ -350,6 +356,6 @@ async function joinPictures(parts, { fps, scratch, masterEncoder, signal }) {
   const filters = parts.map((_, i) => `[${i}:v:0]setsar=1,setpts=PTS-STARTPTS[v${i}]`)
   filters.push(parts.map((_, i) => `[v${i}]`).join('') + `concat=n=${parts.length}:v=1:a=0,setpts=N/(${fps}*TB)[video]`)
   return { inputs: parts.flatMap(({ path }) => ['-threads:v', '1', '-i', path]), inputCount: parts.length, filters, map: '[video]',
-    codec: ['-r', String(fps), ...x264Args(masterEncoder), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
+    encoder: masterEncoder, codec: ['-r', String(fps), ...x264Args(masterEncoder), '-pix_fmt', 'yuv420p', '-colorspace', 'bt709',
       '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv'] }
 }

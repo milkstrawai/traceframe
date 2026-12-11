@@ -3,14 +3,15 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-import { createAudioConfig, createConfig, createPageConfig } from './config.mjs'
+import { createAudioConfig, createConfig, createPageConfig, runFiles } from './config.mjs'
 import { graphicsAdvice } from './browser.mjs'
 import { silentOverlays } from './captions.mjs'
 import { captureFlow, reservePage } from './capture.mjs'
 import { STALL_MS } from './capture-stats.mjs'
-import { addDiagnostics, retainedFile } from './diagnostics.mjs'
+import { addDiagnostics, retainedFile, saveFailure } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
 import { createFlow, loadFlow } from './flow.mjs'
+import { pageChanges } from './page-changes.mjs'
 import { renderVideo } from './render.mjs'
 import { TraceframeError } from './errors.mjs'
 import { startVoice } from './voice.mjs'
@@ -53,16 +54,20 @@ async function recordFlow({ config, flow, signal, page }) {
   await mkdir(directory, { recursive: true })
 
   let capture
+  let voice
   let narration
   let failed = false
+  // Stops the voice's start when the take fails first.
+  const voiceStop = new AbortController()
   try {
-    // Voice starts before the browser, so a missing package or a failed model download cannot waste a take.
-    if (flow.voice) {
-      config.onProgress?.({ phase: 'voice' })
-      narration = await startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal })
-    }
+    // The voice loads while the browser opens and the page gets ready. The take starts once both are done, so a
+    // missing package or a failed model download still cannot waste one. Progress is reported before it starts, so a
+    // callback that throws cannot leave it without a handler.
+    if (flow.voice) config.onProgress?.({ phase: 'voice' })
     config.onProgress?.({ phase: 'prepare' })
-    capture = await captureFlow({ config, flow, directory, signal, page, narration })
+    if (flow.voice) voice = startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal: signal ? AbortSignal.any([signal, voiceStop.signal]) : voiceStop.signal })
+    capture = await captureFlow({ config, flow, directory, signal, page, voice })
+    narration = await voice
     const { rawPath, trace } = capture
     // Before the narration is written, so audio returned at its path is refused rather than overwritten.
     if (typeof config.audio === 'function') {
@@ -71,10 +76,12 @@ async function recordFlow({ config, flow, signal, page }) {
       if (!audio) throw new TraceframeError('The audio function must return { path, offset }.', { code: 'INVALID_CONFIG' })
       await probeAudio(audio.path, signal)
     }
-    const narrated = narration ? await narration.finish({ directory, trace, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
+    // Captions keep clear of what changed on the page while they show and just before.
+    const changes = intervals => pageChanges({ rawPath, pictures: capture.pictures, intervals, viewport: config.viewport, signal })
+    const narrated = narration ? await narration.finish({ directory, trace, pictures: capture.pictures, changes, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
     const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
       .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
-    const silent = await silentOverlays(labels, { directory, trace, viewport: config.viewport, scale: config.scale, signal },
+    const silent = await silentOverlays(labels, { directory, trace, changes, viewport: config.viewport, scale: config.scale, signal },
       page?.context().browser() ?? narration?.browser, config.browser ?? process.env.CHROME_PATH)
     await narration?.close()
     const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: [...(narrated.captions ?? []), ...silent] })
@@ -105,13 +112,17 @@ async function recordFlow({ config, flow, signal, page }) {
     }
   } catch (error) {
     failed = true
+    voiceStop.abort()
     if (signal?.aborted) throw signal.reason
-    if (capture && config.runDirectory) {
-      await addDiagnostics(error, { flow: config.flow, capturePath: await retainedFile(capture.rawPath) })
+    if (config.runDirectory) {
+      // A capture failure comes with its diagnostics; a failure before or after capture gets them here.
+      if (!error?.diagnostics) await addDiagnostics(error, { flow: config.flow, capturePath: capture && await retainedFile(capture.rawPath) })
+      if (signal?.aborted) throw signal.reason
+      await saveFailure(error, runFiles(directory).failure)
     }
-    throw signal?.aborted ? signal.reason : error
+    throw error
   } finally {
-    await narration?.close()
+    await (await voice?.catch(() => undefined))?.close()
     if (!config.runDirectory) {
       const cleanup = rm(directory, { recursive: true, force: true })
       if (failed) await cleanup.catch(() => {})

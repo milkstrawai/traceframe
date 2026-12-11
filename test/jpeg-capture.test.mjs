@@ -33,6 +33,20 @@ test('JPEG capture preserves source timestamps, sorts delayed frames, and retain
   })
 })
 
+test('JPEG capture lists each picture that differs from the one before it, and where it lies in the file', async () => {
+  await fixture(async ({ directory, data: red, path }) => {
+    const image = join(directory, 'blue.jpg')
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=32x24', '-frames:v', '1', image])
+    const blue = await readFile(image)
+    const capture = createJpegCapture(path, { width: 32, height: 24, fps: 60, onError: assert.fail })
+    for (const [data, timestamp] of [[red, 1000], [red, 1016], [blue, 1033], [blue, 1050], [red, 1066]]) await capture.append({ data, timestamp })
+    await capture.stop(1300)
+    assert.deepEqual(capture.pictures.map(({ timestamp }) => timestamp), [1000, 1033, 1066])
+    const file = await readFile(path)
+    assert.deepEqual(capture.pictures.map(({ offset, length }) => file.subarray(offset, offset + length)), [red, blue, red])
+  })
+})
+
 test('frames arriving beyond the reorder window cannot move the recording backwards', async () => {
   await fixture(async ({ data, path }) => {
     const capture = createJpegCapture(path, { width: 32, height: 24, fps: 30, onError: assert.fail })

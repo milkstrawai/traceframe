@@ -162,7 +162,8 @@ export async function runCommand(command, args, { onLine, ...options } = {}) {
     if (error.code === 'ENOENT') {
       throw new TraceframeError(`${command} was not found. Install FFmpeg 5 or newer with libx264, and make sure ffmpeg and ffprobe are on your PATH.`, { code: 'FFMPEG_MISSING' })
     }
-    const rawDetail = error.stderr?.trim() || error.stdout?.trim() || error.message
+    // With `encoding: 'buffer'`, stderr is a buffer, and stdout is the command's output rather than a message.
+    const rawDetail = String(error.stderr ?? '').trim() || (typeof error.stdout === 'string' && error.stdout.trim()) || error.message
     const detail = rawDetail.length > 2_000 ? `${rawDetail.slice(0, 1_900)}\n… output truncated` : rawDetail
     throw new TraceframeError(`${command} failed: ${detail}`, { code: 'COMMAND_FAILED', cause: error })
   } finally {

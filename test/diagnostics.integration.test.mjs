@@ -139,13 +139,15 @@ test('ready failures have a screenshot and flow location but no recording time o
   })
 })
 
-test('a browser setup failure does not claim recording artifacts', { timeout: 30_000 }, async () => {
+test('a browser setup failure does not claim recording artifacts, and saves only failure.json', { timeout: 30_000 }, async () => {
   await withFixture('export default () => {}', async ({ options, directory }) => {
     await withTemporaryDirectory(directory, async () => {
       const error = await failure({ ...options, browser: join(directory, 'missing-browser') })
       assert.equal(error.code, 'PLAYWRIGHT_RUNTIME_MISSING')
-      assert.equal(error.diagnostics, undefined)
-      assert.deepEqual(await readdir(options.runDirectory), [])
+      assert.deepEqual(error.diagnostics, { flowLocations: [], failurePath: join(options.runDirectory, 'failure.json') })
+      assert.deepEqual(await readdir(options.runDirectory), ['failure.json'])
+      const saved = JSON.parse(await readFile(error.diagnostics.failurePath, 'utf8'))
+      assert.deepEqual(saved, { code: error.code, message: error.message, flowLocations: [] })
     })
   })
 })

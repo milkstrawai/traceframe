@@ -54,3 +54,48 @@ test('a passive result near the bottom takes priority over the pointer', () => {
   assert.equal(captionY(line, trace, viewport), 30)
   assert.equal(captionY({ ...line, position: 'bottom' }, trace, viewport), 320)
 })
+
+// Where the page changed, as page-changes.mjs gives it: each 8-pixel cell that any of `rects` touches.
+function changedIn(...rects) {
+  const columns = viewport.width / 8, rows = viewport.height / 8, cells = new Uint8Array(columns * rows)
+  for (const { x, y, width, height } of rects) {
+    for (let row = Math.floor(y / 8); row < Math.ceil((y + height) / 8); row++) {
+      for (let column = Math.floor(x / 8); column < Math.ceil((x + width) / 8); column++) cells[row * columns + column] = 1
+    }
+  }
+  return { columns, rows, cells }
+}
+
+test('keeps a caption clear of what changed on the page, before the element in use', () => {
+  // A menu opens near the bottom from a button at the top, which the pointer just pressed.
+  const menu = { x: 500, y: 560, width: 240, height: 200 }
+  const button = trace({ targets: [{ at: 1, box: { x: 560, y: 20, width: 160, height: 40 } }] })
+  assert.equal(position({ ...caption, changed: { during: changedIn(menu) } }, button), 'top')
+  // Without seeing the change, the caption would keep clear of the button instead.
+  assert.equal(position(caption, button), 'bottom')
+  // A blinking caret or a small spinner is too little to decide it.
+  assert.equal(position({ ...caption, changed: { during: changedIn({ x: 620, y: 730, width: 2, height: 20 }, { x: 700, y: 730, width: 24, height: 24 }) } }, button), 'bottom')
+  // When the whole page changed, as on a new page, the element in use decides.
+  assert.equal(position({ ...caption, changed: { during: changedIn({ x: 0, y: 0, width: 1280, height: 800 }) } }, button), 'bottom')
+  // A result the flow names comes first.
+  assert.equal(position({ ...caption, changed: { during: changedIn(menu) }, avoid: { x: 600, y: 40, width: 80, height: 20 } }, trace()), 'bottom')
+})
+
+test('what changes while a caption shows comes before what changed just before it', () => {
+  // A banner at the bottom went away before the caption, and a menu opens at the top while it shows.
+  const banner = { x: 0, y: 700, width: 1280, height: 100 }, menu = { x: 500, y: 30, width: 240, height: 120 }
+  assert.equal(position({ ...caption, changed: { during: changedIn(menu), before: changedIn(banner) } }, trace()), 'bottom')
+  // With nothing new while it shows, what changed before decides.
+  assert.equal(position({ ...caption, changed: { before: changedIn(banner) } }, trace()), 'top')
+})
+
+test('a cell the caption covers in part counts in part', () => {
+  // At 1440×900 the cells do not line up with the caption's edges the same way at the top and the bottom. With the
+  // whole page changed, both cover as much, and the element in use, at the bottom, decides.
+  const viewport = { width: 1440, height: 900 }
+  const box = { x: 480, y: 815, width: 480, height: 53 }
+  const columns = 180, rows = 113
+  const changed = { during: { columns, rows, cells: new Uint8Array(columns * rows).fill(1) } }
+  const target = { at: 0, box: { x: 600, y: 820, width: 100, height: 30 } }
+  assert.equal(captionY({ start: 1, end: 3, box, changed }, { moves: [], targets: [target] }, viewport), 32)
+})

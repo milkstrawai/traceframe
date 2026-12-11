@@ -122,6 +122,7 @@ export function runFiles(directory) {
     capture: join(directory, 'capture.mkv'),
     filter: join(directory, 'render.filter'),
     screenshot: join(directory, 'failure.png'),
+    failure: join(directory, 'failure.json'),
     narration: join(directory, 'narration.wav'),
   }
 }
