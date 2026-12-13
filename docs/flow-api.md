@@ -1,0 +1,134 @@
+# Flow API
+
+[Exports](#exports) · [Helpers](#helpers) · [Timing](#timing-and-limits) · [Captions](#captions) · [Voice-over](#voice-over)
+
+Traceframe runs a JavaScript module for each recorded flow. See the [recording guide](recording-flows.md#write-a-flow) for a complete example. Traceframe times are in seconds. Playwright timeouts and typing delays use milliseconds.
+
+## Exports
+
+| Export | When Traceframe uses it |
+| --- | --- |
+| `export default async function (helpers) { … }` | Required. Runs during capture. |
+| `export async function ready({ page, signal }) { … }` | Runs after the initial navigation, before capture. Set up the page and wait for it to be ready here. |
+| `export const initialPointer = { x, y }` | Starting cursor position in viewport CSS pixels. Defaults to a point near the lower left. |
+| `export const voice = true` | Enables `say()` with captions. Use `{ captions: false }` for voice alone. Voice is off by default. |
+
+`--ready-timeout` sets Playwright’s default timeout for individual operations during navigation and `ready` (30 seconds by default). The hook itself has no overall deadline. For a page you already opened, pass a function to [`recordPage()`](cli-and-api.md#record-a-page-you-already-opened) and do the setup yourself.
+
+## Helpers
+
+The default function receives a Playwright `page`, an `AbortSignal` named `signal`, and these helpers. Await every helper except `mark()`.
+
+| Helper | Effect |
+| --- | --- |
+| `move({ x, y }, { duration })` | Move to a point inside the viewport. |
+| `hover(locator, { duration })` | Move to an element. |
+| `click(locator, { duration, dwell })` | Move, pause, and click. |
+| `scroll(locator, { block, duration })` | Bring an element into view without moving the pointer. |
+| `switchPage(page)` | Continue in another tab or [popup](recording-flows.md#recording-a-popup) in the same context. Returns the active page. |
+| `wait(seconds)` | Hold the current view while the page keeps running. |
+| `mark(name)` | Save a named timestamp for editing or review. |
+| `caption(text, { duration, position, avoid })` | Burn [text](#captions) into the video without speaking. |
+| `say(text, options)` | Speak a [line](#voice-over), optionally during an action. |
+
+Options objects are optional. Use locators from the active page after `switchPage()`. `locator.describe('Send message')` gives a target a readable name in errors.
+
+### Pointer
+
+Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse`, and drags bypass the pointer overlay. Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
+
+- Moving takes 0.5 seconds by default. `hover` and `click` skip the move when the pointer is already inside the target’s box.
+- `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
+- A covered click fails with `FLOW_TARGET_OBSCURED`. `hover` doesn’t check for covers. Wait for a dialog to close or [scroll the target clear](recording-flows.md#reveal-a-clipped-target).
+
+### Scrolling
+
+`click` and `hover` scroll only when the aim point starts outside the viewport. They wait for scrolling to stop before moving the cursor. `scroll(target)` centers the target vertically even if it’s already visible.
+
+```js
+await scroll(heading, { block: 'start', duration: 1.2 })
+```
+
+- `block` accepts `'start'`, `'center'` (default), or `'end'`. Page and panel boundaries can limit alignment. For a sticky header, consider `scroll-margin-top` on the heading. Scrolling cannot reveal content hidden by `overflow: clip`.
+- Omit `duration` for Chromium’s smooth scrolling, set it to zero for an instant jump, or supply seconds to pace the movement. Timed scrolls on one page run in call order, even inside `Promise.all()`.
+- Timed scrolling includes nested panels and same-origin frame ancestors. Chromium controls movement outside cross-origin frames. Traceframe waits for layout to settle and may adjust alignment immediately. Repeated movement or replacement can fail with `FLOW_TARGET_MOVED`.
+
+### Choppy scrolls
+
+When an explicit `scroll()` stalls or receives too few frames, Traceframe warns on stderr and adds `{ start, end, motionFps, longestFreezeMs }` to `choppyScrolls`. Play the flagged interval and check the [detection thresholds and capture statistics](performance.md#choppy-scrolls).
+
+## Timing and limits
+
+| Limit | Value |
+| --- | --- |
+| Default function, including speech and waits | 120 seconds. Raise with `--flow-timeout 300` or `flowTimeout: 300`. Playwright’s own timeouts still apply. |
+| Pointer events per flow | 100 moves and 100 clicks. A click can also add a move. |
+| Individual `duration`, `dwell`, or `wait` | Up to 30 seconds. Zero is valid for dwell, wait, and scroll duration. |
+
+Call `mark('reply visible')` when the result appears. The summary records `{ name, at }` in call order, with `at` in seconds from the first frame. Names must be nonempty. Repeated names are allowed, but a [cut](cli-and-api.md#cut-waits-and-hold-the-result) needs a unique name. Marks stop when the flow returns, throws, settles asynchronously, or is cancelled. To create MP4 chapters, use [scenes](cli-and-api.md#scenes).
+
+## Captions
+
+`await caption('Your invitation is on its way.', { duration: 3 })` displays silent text for three seconds. The default is two seconds. No speech engine is required. The summary lists each silent caption as `{ text, start, end }` in `captions`. For spoken lines, `say()` displays the caption for the duration of the speech.
+
+| Choose placement | Silent `caption()` | Spoken `say()` |
+| --- | --- | --- |
+| Prefer to keep a visible result clear | `{ avoid: result }` | `{ avoid: result }` |
+| Force the top or bottom edge | `{ position: 'top' }` or `'bottom'` | `{ caption: 'top' }` or `'bottom'` |
+
+A fixed position wins. Otherwise Traceframe prefers the bottom unless the top covers less of the following, in order of priority.
+
+1. The `avoid` locator’s bounds at the start of the caption.
+2. Changes during the caption, such as a menu appearing or disappearing.
+3. Changes in the preceding three seconds, such as a toast.
+4. The pointer’s target or the moving pointer.
+
+Small changes such as a blinking caret and similar changes at both edges rarely affect placement. Long text shrinks to fit. Split the caption if it still exceeds the viewport (`INVALID_FLOW`).
+
+## Voice-over
+
+Enable `voice` and await each `say()`. A line starts when called unless a timed click needs a longer approach. Speech plays one line at a time. The call waits for the line, a 0.3-second pause, and any accompanying action.
+
+```js
+await say('Here is our question.', () => hover(message))
+await say('Choose Send to ask the question.', {
+  click: send, on: 'Send', during: () => reply.waitFor(),
+})
+await say('The reply appears below the form.', { avoid: reply })
+await wait(1.5)
+```
+
+| Option | Behavior |
+| --- | --- |
+| `during` | Run a function alongside speech. Pass it directly as the second argument or use `{ during }`. If the action fails, `say` rejects immediately and omits unfinished speech. A nested `say` queues behind the current speech. |
+| `click`, `on` | Click a locator on the first case-insensitive match of a spoken word or phrase. Supply both options. `duration` and `dwell` work as for `click()`. |
+| `captionText` | Display different text, e.g. speak `'sixty-three cents'` and show `'$0.63'`. For a name, use phonetic spelling in the spoken line and the correct spelling here. Click timing matches the spoken text. |
+| `avoid`, `caption` | Choose [caption placement](#captions) for this line. |
+
+[Phonon](https://huggingface.co/gradium/phonon-31m-en) reads English, including numbers and common abbreviations. It supplies no word timings. Traceframe estimates word starts from the text and audio. In a test of 24 lines, the median error was 0.05 seconds and the largest was 0.21 seconds.
+
+### Voice setup
+
+[Install the voice runtime](../README.md#install) alongside Traceframe. The first narrated take caches the 65 MB model in `$XDG_CACHE_HOME/traceframe` or `~/.cache/traceframe`. Run `traceframe prepare-voice` to populate the cache before working offline. The voice uses the configured Chromium executable (`--browser` for `record`, `browser` in a manifest), then `CHROME_PATH` or Playwright’s Chromium.
+
+If the runtime is missing or has the wrong version, `VOICE_RUNTIME_MISSING` includes the install command. A failed model download or synthesis raises `VOICE_FAILED`. A voice-enabled flow that speaks no lines warns on stderr. The runtime is available under MIT or Apache-2.0 and the model under Apache-2.0.
+
+### Spoken lines in the summary
+
+With voice enabled, check `lineCount` and `lines`. An exported spoken line adds audio to the file (`audio: true`).
+
+| Line field | Meaning |
+| --- | --- |
+| `text`, `captionText` | Spoken text and any caption override. |
+| `start`, `end` | Seconds from the first frame, excluding the pause after speech. |
+| `click: { word, at }` | For word-timed clicks, the word and timestamp of the cursor pulse at the press. |
+| `overrun` | Seconds the `during` action ran past the end of speech, or zero. A positive value triggers a warning. |
+| `pageUnchanged` | `true` if an action produced no detected picture change from its first press (or line start without a press) through one second after both speech and action finished. |
+
+A pointer or scroll helper without a click skips this last check, even if the action also pressed keys. A blinking caret, an animation, or the next action can hide a missed step. Wait for results **before** describing them. A `during` callback that only checks an existing result can trigger a warning.
+
+Warnings number lines within the take. [Review](cli-and-api.md#review-a-video) and [cue replay](recording-flows.md#review-a-narration-cue-or-transition) number them across the finished movie.
+
+### Voice with other audio
+
+With [external audio](cli-and-api.md#add-audio), Traceframe lowers the other track to 18 dB below the voice during speech and across gaps under one second. It leaves quieter audio alone and never raises its level.

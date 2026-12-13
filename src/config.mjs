@@ -116,7 +116,7 @@ export function encoderOptions(options) {
   return { crf, encoderPreset, encoderThreads }
 }
 
-// The README and docs/recording-flows.md name these files.
+// docs/cli-and-api.md and docs/recording-flows.md name these files.
 export function runFiles(directory) {
   return {
     capture: join(directory, 'capture.mkv'),
@@ -134,7 +134,7 @@ export function createAudioConfig(audio, output, directory) {
   check(path !== output, 'Audio input and video output must use different paths.')
   if (directory) {
     const root = resolve(directory)
-    // Releases before 0.6.0 saved the capture as capture.webm, and the README still lists it as reserved.
+    // Releases before 0.6.0 saved the capture as capture.webm, and docs/cli-and-api.md still lists it as reserved.
     const reserved = [...Object.values(runFiles(root)), join(root, 'capture.webm')]
     check(!reserved.includes(path), `Audio input must not use a reserved recording file: ${path}`)
   }
