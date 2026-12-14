@@ -31,9 +31,9 @@ In a new chat, include the GitHub link from the first prompt.
 1. Read the request and the diff. Identify each affected flow and its visible result. Use demo data and [keep recordings and login state out of Git](docs/recording-flows.md#prepare-the-project).
 2. [Install the prerequisites](#install), start the app, and [save a demo login](docs/recording-flows.md#save-and-switch-login-state) if needed. Inspect the app at 1280×800 CSS pixels. The default recording is 2560×1600 at 60 FPS.
 3. [Write a flow](docs/recording-flows.md#write-a-flow) for each task. Use `say()` for narration, wait for results before describing them, and leave time to read the last screen. Use `--preset draft` only if you need a rehearsal.
-4. [Record one MP4 with a chapter per flow](docs/recording-flows.md#record-several-scenes). Make [separate clips](docs/recording-flows.md#record-separate-clips) only on explicit request. Save each JSON summary beside its MP4.
+4. Use [`record`](docs/recording-flows.md#record-one-flow) for one flow. For multiple flows or requested chapters, use [`scenes`](docs/recording-flows.md#record-several-scenes) to make one MP4 with a chapter per flow. Make separate clips only on request. Save each JSON summary beside its MP4.
 5. [Review the video](docs/recording-flows.md#check-the-recording). Inspect the findings and key moments using playback or [frames from FFmpeg](docs/recording-flows.md#inspect-frames-with-ffmpeg). After a retake, check both sides of each cut. Re-record any outdated screens from the app.
-6. Share the local path, a short chapter list, and any review limitations. Mention any [GPU fallback](docs/performance.md#the-graphics-report) once with the suggested fix. Upload only when explicitly requested, after checking the contents.
+6. Share the local path, the chapter list if present, and any review limitations. Mention any [GPU fallback](docs/performance.md#the-graphics-report) once with the suggested fix. Upload only when explicitly requested, after checking the contents.
 
 ## Install
 

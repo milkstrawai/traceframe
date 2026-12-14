@@ -1,6 +1,6 @@
 # Record a walkthrough
 
-[Example](#run-the-example) · [Write a flow](#write-a-flow) · [Record scenes](#record-several-scenes) · [Review](#check-the-recording) · [Common tasks](#common-recording-tasks) · [Troubleshoot](#diagnose-a-failed-take) · [Sharing](#edit-and-share-a-copy)
+[Example](#run-the-example) · [Write a flow](#write-a-flow) · [One flow](#record-one-flow) · [Several scenes](#record-several-scenes) · [Review](#check-the-recording) · [Common tasks](#common-recording-tasks) · [Troubleshoot](#diagnose-a-failed-take) · [Sharing](#edit-and-share-a-copy)
 
 ## Prepare the project
 
@@ -76,9 +76,28 @@ export default async function ({ page, say, wait }) {
 
 Keep standard output free for the JSON summary. Use `console.error()` for debug messages in a flow.
 
+## Record one flow
+
+Use `record` for a single demo. If you need a chapter marker, title card, cut, or end hold, use [`scenes`](#record-several-scenes) even for one flow.
+
+Run the flow above with your app’s URL or the `demo_url` from [Run the example](#run-the-example).
+
+```sh
+npx -y -p traceframe -p phonon-tts@0.7.1 traceframe record \
+  --url http://localhost:3000 \
+  --flow .traceframe/review/send.mjs \
+  --out .traceframe/review/send.mp4 > .traceframe/review/send.json.tmp && \
+  mv .traceframe/review/send.json.tmp .traceframe/review/send.json && \
+  npx -y -p traceframe -p phonon-tts@0.7.1 traceframe review .traceframe/review/send.json
+```
+
+For a rehearsal, add `--preset draft` and use separate draft filenames. If your script already owns a page, use [`recordPage()`](cli-and-api.md#record-a-page-you-already-opened).
+
+If the user requests separate clips, run `record` once per flow, one at a time. Give each MP4 and its summary a unique name.
+
 ## Record several scenes
 
-Use `scenes` at the default preset for branch and PR walkthroughs. Each flow becomes a chapter, even when there’s only one. If a step needs debugging, [try that flow alone](#record-separate-clips) with `--preset draft`.
+Use `scenes` at the default preset to combine several flows into one MP4 with a chapter per flow. If a step needs debugging, [try that flow alone](#record-one-flow) with `--preset draft`.
 
 Write one flow file per scene. Give each its own setup. For example, a scene that changes a member’s role needs an existing member even if the invitation scene never ran.
 
@@ -125,21 +144,6 @@ Check the end of the previous scene and the start of the next one. If you change
 
 To cut a wait or freeze the final picture, [edit the manifest](cli-and-api.md#cut-waits-and-hold-the-result) and rerun the same command. These edits reuse the footage.
 
-### Record separate clips
-
-If the user asks for separate files, run `record` once per flow, one at a time. Give each MP4 and its summary a unique name. Use your app’s URL or the `demo_url` from [Run the example](#run-the-example).
-
-```sh
-npx -y -p traceframe -p phonon-tts@0.7.1 traceframe record \
-  --url http://localhost:3000 \
-  --flow .traceframe/review/send.mjs \
-  --out .traceframe/review/send.mp4 > .traceframe/review/send.json.tmp && \
-  mv .traceframe/review/send.json.tmp .traceframe/review/send.json && \
-  npx -y -p traceframe -p phonon-tts@0.7.1 traceframe review .traceframe/review/send.json
-```
-
-For a rehearsal, add `--preset draft` and use separate draft filenames. If your script already owns a page, use [`recordPage()`](cli-and-api.md#record-a-page-you-already-opened).
-
 ### Show a bug before and after a fix
 
 **Record the bug once.** Run the base version with demo data. Write `.traceframe/review/before.mjs` to wait for the visible bug. Substitute your app’s URL in this command.
@@ -170,7 +174,9 @@ Run the [`scenes` and `review` commands](#record-several-scenes) with the fixed 
 
 1. Read every [finding](cli-and-api.md#review-a-video) from `review`, even if it succeeds. In the same report, check the `line` entries in `cues` for the expected narration in each scene. A silent chapter can pass review.
 2. Inspect the important clicks, transitions, and results. Is the result visible when the voice describes it? Does the caption leave it readable? Watch with sound when possible. If playback is unavailable, [inspect frames with FFmpeg](#inspect-frames-with-ffmpeg) and tell the viewer which checks you couldn’t perform. Still frames alone can’t establish smooth motion or audio sync.
-3. Check each take for [`graphics.advice`](performance.md#the-graphics-report). In the movie summary, `chapters[].take` points to the source MP4. For a managed take, open `summary.json` beside that MP4. For an imported take, use the summary named in the manifest.
+3. Check [`graphics.advice`](performance.md#the-graphics-report) in the `record` summary. For `scenes`, follow `chapters[].take` to each source MP4 and open `summary.json` beside it. For an imported take, use the summary named in the manifest.
+
+The examples below use the chaptered video. For the [single flow](#record-one-flow), use `.traceframe/review/send.mp4` and `.traceframe/review/send.json`.
 
 ### Inspect frames with FFmpeg
 
