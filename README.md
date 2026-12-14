@@ -1,12 +1,25 @@
-# Traceframe
+<p align="center">
+  <img src="docs/traceframe.svg" width="48" height="48" alt="Traceframe logo">
+</p>
 
-Traceframe records narrated walkthroughs of your web app with captions and a cursor you can follow. Review a pull request without clicking through every change yourself.
+<h1 align="center">Traceframe</h1>
 
-https://github.com/user-attachments/assets/c9799dc4-f667-4f71-a7bf-49c76d9c0daf
+<p align="center">
+  <strong>Your coding agent records narrated walkthroughs of your web app.</strong><br>
+  Show reviewers what changed, demo a new feature, or teach someone how it works.
+</p>
 
-## Try it on your branch
+<p align="center">
+  <a href="https://www.npmjs.com/package/traceframe"><img src="https://img.shields.io/npm/v/traceframe?color=b74221" alt="Traceframe on npm"></a>
+  <a href="https://nodejs.org/en/download"><img src="https://img.shields.io/badge/Node.js-22%2B-327747" alt="Node.js 22 or later"></a>
+  <a href="https://github.com/milkstrawai/traceframe/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-2968a9" alt="MIT license"></a>
+</p>
 
-Open your app’s repository in your coding agent and paste this prompt.
+## Try it with your coding agent
+
+Open your app’s repository in your coding agent and paste one of these prompts.
+
+**Review a branch or pull request**
 
 ```text
 Use Traceframe (https://github.com/milkstrawai/traceframe) to record one narrated MP4
@@ -14,21 +27,32 @@ with a chapter for each flow added or changed in this branch or PR.
 Check the video and give me its local path.
 ```
 
-Recording and narration run locally. If you prefer separate clips, ask for one video per flow.
+**Explain a feature**
+
+```text
+Use Traceframe (https://github.com/milkstrawai/traceframe) to record a narrated
+walkthrough showing a new teammate how to create and share a report.
+Check the video and give me its local path.
+```
+
+Recording and narration run locally. For separate clips, ask for one video per flow.
 
 ### More prompts
 
-- **Feature demo** — “Use Traceframe to record a demo of team invites for the release notes.”
-- **Before and after** — “Use Traceframe to reproduce issue #123 on main, then repeat the steps on this branch.”
-- **PR walkthrough** — “Use Traceframe to walk reviewers through the checkout changes in PR #45.”
+- **Feature demo** — “Use Traceframe (https://github.com/milkstrawai/traceframe) to record a demo of team invites for the release notes.”
+- **Before and after** — “Use Traceframe (https://github.com/milkstrawai/traceframe) to reproduce issue #123 on main, then repeat the steps on this branch.”
 
-In a new chat, include the GitHub link from the first prompt.
+## 44-second demo
+
+This walkthrough shows how to create a report, compare teams, and share the results. [See how it was recorded](https://github.com/milkstrawai/traceframe/tree/main/examples/sample-video)
+
+https://github.com/user-attachments/assets/c9799dc4-f667-4f71-a7bf-49c76d9c0daf
 
 ---
 
 ## Recording instructions for agents
 
-1. Read the request and the diff. Identify each affected flow and its visible result. Use demo data and [keep recordings and login state out of Git](docs/recording-flows.md#prepare-the-project).
+1. Read the request. If it’s about a change, inspect the diff. Identify each flow to show and what the viewer should see. Use demo data and [keep recordings and login state out of Git](docs/recording-flows.md#prepare-the-project).
 2. [Install the prerequisites](#install), start the app, and [save a demo login](docs/recording-flows.md#save-and-switch-login-state) if needed. Inspect the app at 1280×800 CSS pixels. The default recording is 2560×1600 at 60 FPS.
 3. [Write a flow](docs/recording-flows.md#write-a-flow) for each task. Use `say()` for narration, wait for results before describing them, and leave time to read the last screen. Use `--preset draft` only if you need a rehearsal.
 4. Use [`record`](docs/recording-flows.md#record-one-flow) for one flow. For multiple flows or requested chapters, use [`scenes`](docs/recording-flows.md#record-several-scenes) to make one MP4 with a chapter per flow. Make separate clips only on request. Save each JSON summary beside its MP4.
