@@ -121,6 +121,8 @@ Traceframe can’t detect changes to the running app, data, or imported helpers.
 - **One or a few scenes** — Add `--retake roles` to the `scenes` command. Repeat `--retake <id>` for each affected scene.
 - **Full refresh** — Change `defaults.appBuild`. Every scene that inherits that label gets a new take.
 
+Check the end of the previous scene and the start of the next one. If you change an invitee’s name, the next scene may still open on the old name. Update that scene’s setup and record it again. For a PR walkthrough, never paste corrected values over the recorded UI.
+
 To cut a wait or freeze the final picture, [edit the manifest](cli-and-api.md#cut-waits-and-hold-the-result) and rerun the same command. These edits reuse the footage.
 
 ### Record separate clips
