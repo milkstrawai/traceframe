@@ -26,6 +26,9 @@
   "files": [
     "src",
     "docs/recording-flows.md",
+    "docs/flow-api.md",
+    "docs/cli-and-api.md",
+    "docs/performance.md",
     "examples/existing-page.mjs",
     "examples/narrated-flow.mjs",
     "examples/review-cue.mjs",

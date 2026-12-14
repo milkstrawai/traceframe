@@ -75,6 +75,16 @@ Each duration, dwell, and wait is at most 30 seconds.
 ` })
 })
 
+test('the command reference covers every flag in --help', async () => {
+  const reference = readFileSync(new URL('../docs/cli-and-api.md', import.meta.url), 'utf8')
+  const documented = new Set(reference.match(/--[a-z-]+/g))
+  const { stdout, code } = await run('--help')
+  assert.equal(code, 0)
+  for (const flag of new Set(stdout.match(/--[a-z-]+/g))) {
+    assert.ok(documented.has(flag), `Missing ${flag} in docs/cli-and-api.md`)
+  }
+})
+
 test('rejects unknown options and missing values', async () => {
   assert.match((await run('record', '--output', 'video.mp4')).stderr, /^traceframe: Unknown option '--output'/)
   assert.match((await run('record', '--url')).stderr, /^traceframe: Option '--url <value>' argument missing/)
