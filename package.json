@@ -1,7 +1,7 @@
 {
   "name": "traceframe",
   "version": "0.14.0",
-  "description": "Record scripted browser flows and render smooth cursor overlays into video.",
+  "description": "Your coding agent records narrated walkthroughs of your web app.",
   "keywords": [
     "playwright",
     "screen-recording",
@@ -25,6 +25,7 @@
   },
   "files": [
     "src",
+    "docs/traceframe.svg",
     "docs/recording-flows.md",
     "docs/flow-api.md",
     "docs/cli-and-api.md",
