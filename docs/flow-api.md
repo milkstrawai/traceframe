@@ -98,6 +98,8 @@ await say('The reply appears below the form.', { avoid: reply })
 await wait(1.5)
 ```
 
+With `click` and `on`, **`during` starts before the click**. Here, `reply.waitFor()` starts waiting before Traceframe presses **Send**. If you need to type into the clicked field, wait for it to gain focus inside `during` or type after `await say(...)` returns.
+
 | Option | Behavior |
 | --- | --- |
 | `during` | Run a function alongside speech. Pass it directly as the second argument or use `{ during }`. If the action fails, `say` rejects immediately and omits unfinished speech. A nested `say` queues behind the current speech. |

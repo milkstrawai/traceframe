@@ -72,7 +72,7 @@ export default async function ({ page, say, wait }) {
 }
 ```
 
-`ready` runs before capture. The default function runs on camera. Use Traceframe’s [pointer helpers](flow-api.md#pointer) for visible clicks. Here, `during` waits for the reply as part of the [spoken action](flow-api.md#voice-over), so the next line starts only after the result appears. For a streaming reply, wait for that request’s completion indicator.
+`ready` runs before capture. The default function runs on camera. Use Traceframe’s [pointer helpers](flow-api.md#pointer) for visible clicks. Here, [`during`](flow-api.md#voice-over) starts waiting before the click, and `say()` waits for the reply before the next line. For a streaming reply, wait for that request’s completion indicator.
 
 Keep standard output free for the JSON summary. Use `console.error()` for debug messages in a flow.
 
