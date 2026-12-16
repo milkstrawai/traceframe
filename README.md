@@ -23,8 +23,7 @@ Open your app’s repository in your coding agent and paste one of these prompts
 
 ```text
 Use Traceframe (https://github.com/milkstrawai/traceframe) to record one narrated MP4
-with a chapter for each flow added or changed in this branch or PR.
-Check the video and give me its local path.
+with a chapter for each new or changed user flow in this branch or PR.
 ```
 
 **Explain a feature**
@@ -52,7 +51,7 @@ https://github.com/user-attachments/assets/c9799dc4-f667-4f71-a7bf-49c76d9c0daf
 
 ## Recording instructions for agents
 
-1. Read the request. If it’s about a change, inspect the diff. Identify each flow to show and what the viewer should see. Use demo data and [keep recordings and login state out of Git](docs/recording-flows.md#prepare-the-project).
+1. Identify the flows to show and their expected results. For changes, inspect the diff. If the effect is unclear, try the flow after setup. If a branch or PR doesn’t change what users see or can do in the app, say so and skip the video unless the user asked to see an existing flow. Use demo data and [keep recordings and login state out of Git](docs/recording-flows.md#prepare-the-project).
 2. [Install the prerequisites](#install), start the app, and [save a demo login](docs/recording-flows.md#save-and-switch-login-state) if needed. Inspect the app at 1280×800 CSS pixels. The default recording is 2560×1600 at 60 FPS.
 3. [Write a flow](docs/recording-flows.md#write-a-flow) for each task. Use `say()` for narration, wait for results before describing them, and leave time to read the last screen. Use `--preset draft` only if you need a rehearsal.
 4. Use [`record`](docs/recording-flows.md#record-one-flow) for one flow. For multiple flows or requested chapters, use [`scenes`](docs/recording-flows.md#record-several-scenes) to make one MP4 with a chapter per flow. Make separate clips only on request. Save each JSON summary beside its MP4.

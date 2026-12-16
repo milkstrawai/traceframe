@@ -126,6 +126,8 @@ Save this template as `.traceframe/review/scenes.json` beside your flow files. R
 
 The first chapter opens on the app. `"card": {}` introduces the second with its title on black, long enough to read. Paths inside the manifest are relative to the manifest. For a saved login in the project root’s `.auth/` directory, add `"storageState": "../../.auth/account.json"` to `defaults`.
 
+For a long walkthrough, run the commands below with just the first scene in the manifest. [Review that chapter](#check-the-recording) for pacing, detail, and readability before adding the remaining scenes.
+
 ```sh
 npx -y -p traceframe -p phonon-tts@0.7.1 traceframe scenes .traceframe/review/scenes.json \
   --progress > .traceframe/review/review.json.tmp && \
@@ -133,11 +135,13 @@ npx -y -p traceframe -p phonon-tts@0.7.1 traceframe scenes .traceframe/review/sc
   npx -y -p traceframe -p phonon-tts@0.7.1 traceframe review .traceframe/review/review.json
 ```
 
-Open `.traceframe/review/review.mp4`. On a rerun, Traceframe reuses finished takes. Changing a flow file or its recording options triggers a new take.
+Open `.traceframe/review/review.mp4`. On a rerun, Traceframe reuses finished takes when the scene ID, flow file, and recording settings match.
 
-Traceframe can’t detect changes to the running app, data, or imported helpers. When those change, choose which scenes to record again.
+Traceframe can’t detect changes to the running app, data, or imported helpers. Before reusing a take, compare the recorded steps and results with the running app. Check the narration, dates, and demo values too. If the take is still accurate after a new commit, keep the same `appBuild` label to reuse it.
 
-- **One or a few scenes** — Add `--retake roles` to the `scenes` command. Repeat `--retake <id>` for each affected scene.
+If anything is out of date, update the flow and its setup as needed, then record the affected scenes again.
+
+- **One or a few scenes** — Leave `defaults.appBuild` unchanged and add `--retake roles` to the `scenes` command. Repeat `--retake <id>` for each affected scene.
 - **Full refresh** — Change `defaults.appBuild`. Every scene that inherits that label gets a new take.
 
 Check the end of the previous scene and the start of the next one. If you change an invitee’s name, the next scene may still open on the old name. Update that scene’s setup and record it again. For a PR walkthrough, never paste corrected values over the recorded UI.
@@ -145,6 +149,8 @@ Check the end of the previous scene and the start of the next one. If you change
 To cut a wait or freeze the final picture, [edit the manifest](cli-and-api.md#cut-waits-and-hold-the-result) and rerun the same command. These edits reuse the footage.
 
 ### Show a bug before and after a fix
+
+Before each take, verify the build at the recording URL. Check a version number or a behavior that distinguishes the two builds. If the check changes demo data, restore it before recording. `--app-build` and `appBuild` label the recording but don’t verify what the server is running.
 
 **Record the bug once.** Run the base version with demo data. Write `.traceframe/review/before.mjs` to wait for the visible bug. Substitute your app’s URL in this command.
 

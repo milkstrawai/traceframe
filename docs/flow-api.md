@@ -35,11 +35,26 @@ Options objects are optional. Use locators from the active page after `switchPag
 
 ### Pointer
 
-Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse`, and drags bypass the pointer overlay. Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
+Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse.move()`, and `locator.dragTo()` bypass the pointer overlay. Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
 
 - Moving takes 0.5 seconds by default. `hover` and `click` skip the move when the pointer is already inside the target’s box.
 - `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
 - A covered click fails with `FLOW_TARGET_OBSCURED`. `hover` doesn’t check for covers. Wait for a dialog to close or [scroll the target clear](recording-flows.md#reveal-a-clipped-target).
+
+To drag with a visible pointer, use `hover()` to reach the item and `move()` while holding the mouse button down. This example moves a task into the Done column. Adapt the locators and drop point (in viewport CSS pixels) to your page.
+
+```js
+await hover(page.getByTestId('task-42'))
+await page.mouse.down()
+try {
+  await move({ x: 650, y: 200 }, { duration: 1.5 })
+} finally {
+  await page.mouse.up()
+}
+await page.getByTestId('done').getByTestId('task-42').waitFor()
+```
+
+The drag has no click pulse. With native HTML drag and drop, the pointer may move while the item stays in place until you drop it.
 
 ### Scrolling
 
