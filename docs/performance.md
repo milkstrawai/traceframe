@@ -87,7 +87,9 @@ Use `--gpu off` or `gpu: 'off'` to force software rendering. For [your own brows
 
 ### The graphics report
 
-Look for `graphics` in the individual take summary. When `hardwareAccelerated` is `true`, `renderer` identifies the GPU. When it’s `false`, check whether `fallbackReason` is present.
+Look for `graphics` in the recording summary or `chapters[].graphics` in the [movie summary](cli-and-api.md#movie-summary). A chapter made from a saved movie carries only advice, so check the original recordings’ summaries for renderer details.
+
+When `hardwareAccelerated` is `true`, `renderer` identifies the GPU. When it’s `false`, check whether `fallbackReason` is present.
 
 | `fallbackReason` | Meaning and next step |
 | --- | --- |

@@ -14,6 +14,24 @@ test('a title card without a duration stays up for its reading time', () => {
   assert.equal(planScene({ id: 'a', title: long, card: { duration: 1 } }, take, 0).chapter.contentStart, 1)
 })
 
+test('graphics advice follows the last affected frame through cards, holds and repeated movie edits', () => {
+  const graphics = { advice: 'Check GPU access.' }
+  const movie = { fps: 30, duration: 4, graphics, chapters: [
+    { start: 0, end: 2, graphics: { hardwareAccelerated: true } },
+    { start: 2, contentStart: 3, end: 4, graphics },
+  ] }
+  // Both cuts keep the title card. Only the second keeps a frame of the affected recording.
+  assert.equal(planScene({ cuts: [[3.01, 4]] }, movie, 0).chapter.graphics, undefined)
+  const { chapter } = planScene({ cuts: [[1, 2], [3.02, 4]], card: { duration: 1 }, endHold: 1 }, movie, 30)
+  assert.deepEqual(chapter.graphics, graphics)
+  assert.deepEqual(chapter.graphicsRanges, [{ start: 4, end: 151 / 30, advice: graphics.advice }])
+
+  const saved = { fps: 30, duration: chapter.end, graphics, chapters: [{ start: 0, end: 1 }, chapter] }
+  assert.equal(planScene({ cuts: [[4, chapter.end]] }, saved, 0).chapter.graphics, undefined)
+  // The hold alone still shows that frame.
+  assert.deepEqual(planScene({ cuts: [[0, 121 / 30]] }, saved, 0).chapter.graphics, graphics)
+})
+
 test('choppy scrolls move onto the assembled timeline unless a cut removes them', () => {
   const take = { fps: 30, duration: 5, choppyScrolls: [
     { start: 1.2, end: 1.8, motionFps: 20, longestFreezeMs: 90 }, { start: 3, end: 3.5, motionFps: 27, longestFreezeMs: 50 },

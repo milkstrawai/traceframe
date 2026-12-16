@@ -12,7 +12,7 @@ import { encoderOptions } from './config.mjs'
 import { STEREO, checkVideo, probeVideo, runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
-import { checkScene as check, checkEdits, copyPlan, copyPoints, planScene } from './scene-edits.mjs'
+import { checkScene as check, checkEdits, copyPlan, copyPoints, mergeGraphicsAdvice, planScene } from './scene-edits.mjs'
 
 // Summaries from Traceframe 0.12 and earlier leave out the x264 settings. Takes then used these unless told otherwise.
 const EARLIER_ENCODING = { crf: 18, encoderPreset: 'fast' }
@@ -190,6 +190,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
   await mkdir(dirname(output), { recursive: true })
   const scratch = await mkdtemp(join(dirname(output), '.traceframe-assembly-'))
   const chapters = selected.map(({ edit }) => edit.chapter)
+  const advice = mergeGraphicsAdvice(chapters.map(chapter => chapter.graphics))
   const marks = selected.flatMap(({ edit }) => edit.marks)
   const captions = selected.flatMap(({ edit }) => edit.captions)
   const lines = selected.flatMap(({ edit }) => edit.lines)
@@ -267,7 +268,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
     const declared = selected.every(({ take }) => take.crf != null && take.crf === first.crf && take.encoderPreset != null && take.encoderPreset === first.encoderPreset)
     const encoding = pictures.encoder ?? (declared ? first : undefined)
     return { output, width, height, fps, duration, ...(encoding && { crf: encoding.crf, encoderPreset: encoding.encoderPreset }),
-      chapters, marks, lines, ...(captions.length && { captions }), lineCount: lines.length,
+      chapters, ...(advice && { graphics: { advice } }), marks, lines, ...(captions.length && { captions }), lineCount: lines.length,
       ...(choppyScrolls.length && { choppyScrolls }), ...(audio && { audio }) }
   } finally {
     try { await cardBrowser?.close() } finally { await rm(scratch, { recursive: true, force: true }) }

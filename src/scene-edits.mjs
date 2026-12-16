@@ -18,6 +18,13 @@ export function checkEdits({ cuts = [], endHold = 0 }) {
     'Scene cuts must be an array of [from, to] pairs.')
 }
 
+// A saved movie can carry several messages. Preserve their wording and order across imports.
+export function mergeGraphicsAdvice(reports) {
+  const messages = reports.flatMap(report =>
+    typeof report?.advice === 'string' ? report.advice.split(/\r?\n/).filter(Boolean) : [])
+  return [...new Set(messages)].join('\n')
+}
+
 // Keep both the authored cut (which cues belong to it) and its representable video
 // interval. Choose the nearest frame boundary that preserves adjacent speech.
 export function planScene(scene, take, firstFrame) {
@@ -58,7 +65,7 @@ export function planScene(scene, take, firstFrame) {
   if (titleFrames) parts.unshift({ kind: 'card', startFrame: firstFrame, endFrame: firstFrame + titleFrames })
   if (holdFrames) parts.push({ kind: 'hold', from: ranges.at(-1).to - 1, startFrame: output, endFrame })
   const chapter = { id: scene.id, title: scene.title, start: firstFrame / fps, contentStart: (firstFrame + titleFrames) / fps,
-    end: endFrame / fps, take: take.output }
+    end: endFrame / fps, take: take.output, ...chapterGraphics() }
   const keptMarks = marks.filter(mark => !cuts.some(([from, to]) => mark.at >= from && mark.at < to))
     .map(mark => ({ ...mark, scene: scene.id, at: splice.get(mark.at) ?? mapped(mark.at) }))
   const keptLines = []
@@ -85,6 +92,24 @@ export function planScene(scene, take, firstFrame) {
     // A scroll that only grazes a cut can leave a stub shorter than a frame.
     .filter(scroll => scroll.end - scroll.start > 1 / fps - 1e-9)
   return { total, parts, firstFrame, endFrame, chapter, marks: keptMarks, lines: keptLines, captions: keptCaptions, choppyScrolls: keptChoppy }
+
+  function chapterGraphics() {
+    // Only a movie can mix renderers. Keep the affected intervals on the edited timeline so a later
+    // import can cut them again. A title card uses none of the take's frames.
+    const warnings = take.chapters?.flatMap(({ start, contentStart = start, end, graphics, graphicsRanges }) =>
+      graphicsRanges ?? (graphics?.advice ? [{ start: contentStart, end, advice: graphics.advice }] : []))
+    if (!warnings?.length) return take.graphics && { graphics: take.graphics }
+    const graphicsRanges = []
+    for (const warning of warnings) {
+      const start = Math.round(mapped(warning.start) * fps)
+      const end = Math.round(mapped(warning.end) * fps)
+      if (start >= end) continue
+      // A hold repeats the last kept frame.
+      graphicsRanges.push({ start: start / fps, end: (end === output ? endFrame : end) / fps, advice: warning.advice })
+    }
+    const advice = mergeGraphicsAdvice(graphicsRanges)
+    return advice && { graphics: { advice }, graphicsRanges }
+  }
 
   function seconds(value) {
     if (typeof value === 'string') {
