@@ -115,7 +115,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       return { text, start, end, overrun, ...(click && { click }), ...(captionText !== undefined ? { captionText } : {}), ...(unchanged && { pageUnchanged: true }) }
     })
     const audio = { path: runFiles(directory).narration, spoken }
-    await runCommand('ffmpeg', ['-v', 'error', '-y', '-f', 'f32le', '-ar', String(rate), '-ac', '1', '-i', 'pipe:0', '-af', 'loudnorm=I=-16:TP=-1.5:LRA=11', '-ar', '48000', audio.path], { signal, input: new Uint8Array(track.buffer) })
+    await writeNarration(track, rate, audio.path, signal)
     if (!captions) return { audio }
 
     const labels = spoken.map((line, i) => ({ ...line, position: lines[i].caption, avoid: lines[i].avoid }))
@@ -124,6 +124,43 @@ export function createNarration({ rate, speak, drawCaptions }) {
   }
 
   return { narrator, finish, lines }
+}
+
+// One-pass loudnorm starts with the first three seconds, which can be silent. Measure the whole track instead,
+// then apply one gain to all the lines. Pad the measurement so the last 400 ms block includes even a short word.
+async function writeNarration(track, rate, path, signal) {
+  const target = -16, floor = -70
+  const raw = ['-f', 'f32le', '-ar', String(rate), '-ac', '1', '-i', 'pipe:0']
+  const samples = new Uint8Array(track.buffer)
+  const level = await measure(raw, samples)
+  const gain = level > floor ? target - level : 0
+  await render(gain, 5, 50)
+  // Measure the finished WAV separately. Trimming after the meter cuts its final block short.
+  const limited = await measure(['-i', path])
+  // On short lines, a few peaks can turn down most of the speech. Try once more with a faster limiter and
+  // at most 6 dB of extra gain. Never amplify silence (the meter's -70 LUFS floor).
+  if (limited > floor && limited < target - 1) await render(gain + Math.min(6, target - limited), 0.5, 5)
+
+  async function measure(source, input) {
+    const meter = 'apad=pad_dur=0.4,ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.I:file=-'
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', ...source, '-af', meter, '-f', 'null', '-'],
+      { signal, input, maxBuffer: Infinity })
+    const loudness = Number(stdout.match(/lavfi\.r128\.I=(\S+)\s*$/)?.[1])
+    if (!Number.isFinite(loudness)) throw new TraceframeError('FFmpeg did not report the narration loudness.', { code: 'VOICE_FAILED' })
+    return loudness
+  }
+
+  // Limit peaks at -1.5 dB with 4× oversampling. FFmpeg 5.0 lacks alimiter's latency option. Flush its
+  // lookahead and trim the delay (one sample less than the window) to keep the speech on the recording clock.
+  function render(db, attack, release) {
+    const peakRate = 192000
+    const lookahead = peakRate * attack / 1000 - 1
+    const length = Math.round(track.length * 48000 / rate)
+    const filter = `aresample=${peakRate},volume=${db}dB,apad=pad_len=${lookahead},` +
+      `alimiter=limit=${10 ** (-1.5 / 20)}:attack=${attack}:release=${release}:level=0,atrim=start_sample=${lookahead},` +
+      `aresample=48000,apad=whole_len=${length},atrim=end_sample=${length}`
+    return runCommand('ffmpeg', ['-v', 'error', ...raw, '-af', filter, '-y', path], { signal, input: samples })
+  }
 }
 
 // When a line's action left the page as it was: no new picture from its first press, or from its start if it pressed
