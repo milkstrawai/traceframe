@@ -180,7 +180,7 @@ Run the [`scenes` and `review` commands](#record-several-scenes) with the fixed 
 
 1. Read every [finding](cli-and-api.md#review-a-video) from `review`, even if it succeeds. In the same report, check the `line` entries in `cues` for the expected narration in each scene. A silent chapter can pass review.
 2. Inspect the important clicks, transitions, and results. Is the result visible when the voice describes it? Does the caption leave it readable? Watch with sound when possible. If playback is unavailable, [inspect frames with FFmpeg](#inspect-frames-with-ffmpeg) and tell the viewer which checks you couldn’t perform. Still frames alone can’t establish smooth motion or audio sync.
-3. Check [`graphics.advice`](performance.md#the-graphics-report) in the `record` summary. For `scenes`, follow `chapters[].take` to each source MP4 and open `summary.json` beside it. For an imported take, use the summary named in the manifest.
+3. Check [`graphics.advice`](performance.md#the-graphics-report) in the `record` or `scenes` summary. For a movie, look at `chapters[].graphics` to identify the affected scenes.
 
 The examples below use the chaptered video. For the [single flow](#record-one-flow), use `.traceframe/review/send.mp4` and `.traceframe/review/send.json`.
 

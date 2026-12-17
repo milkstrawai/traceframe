@@ -136,7 +136,11 @@ Edits move picture, pointer, captions, and audio together. A caption spanning a 
 
 ### Movie summary
 
-Each MP4 chapter has a corresponding `chapters` entry with `id`, `title`, `start`, `contentStart` (after any card), `end`, and `take` (the source MP4 path). The movie summary puts retained marks, speech, captions, and scroll warnings on the edited timeline and identifies their scene. Check each take’s own summary for `recorder`, `graphics`, and capture statistics.
+Each MP4 chapter has a corresponding `chapters` entry with `id`, `title`, `start`, `contentStart` (after any card), `end`, and `take` (the source MP4 path). The movie summary puts retained marks, speech, captions, and scroll warnings on the edited timeline and identifies their scene.
+
+Chapters made from individual recordings include the take’s [`graphics` report](performance.md#the-graphics-report) when available. The movie’s `graphics.advice` lists each distinct message once, one per line. Check each take’s summary for `recorder` and capture statistics.
+
+When you use a saved movie as a take, the new chapter’s `graphics` contains only `advice` for the frames you keep. The chapter omits `graphics` if no advice applies. Each `graphicsRanges` entry gives the `advice` and its `start` and `end` in seconds on the edited timeline.
 
 ### How takes are joined
 

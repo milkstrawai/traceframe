@@ -206,6 +206,37 @@ test('lays the lines out on one track and places each caption', async () => {
   }
 })
 
+test('levels narration to -16 LUFS even after a silent opening, without clipping or shifting the speech', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-level-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  // At the voice's sample rate, a quiet tone with one peak, then several peaks that turn down much of the line.
+  // The short lines end on sound, so the meter needs its full tail to decide whether to retry after limiting.
+  const rate = 24000
+  for (const [start, duration, level, peaks] of [
+    [0, 2, 0.04, [1]],
+    [3.5, 2, 0.04, [1]],
+    [3.5, 2, 0.01, [0.25, 0.75, 1.25, 1.75]],
+    [0, 0.25, 0.04, [0.125]],
+    [3.5, 0.25, 0.04, [0.125]],
+    [3.5, 0.08, 0.04, []],
+  ]) {
+    const samples = Float32Array.from({ length: duration * rate }, (_, i) => level * Math.sin(2 * Math.PI * 440 * i / rate))
+    for (const at of peaks) samples[at * rate] = 0.8
+    const narration = createNarration({ rate })
+    narration.lines.push({ text: LINE, start, samples })
+    const { audio } = await narration.finish({ directory })
+    // Give the meter a full block after the last sound, as in a take with post-roll.
+    const { stderr, stdout } = await runCommand('ffmpeg', ['-nostats', '-i', audio.path,
+      '-af', 'apad=pad_dur=0.4,ebur128=peak=true:framelog=verbose', '-f', 's16le', '-'], { encoding: 'buffer' })
+    const loudness = Number(stderr.toString().match(/I:\s+(-?[\d.]+) LUFS/)[1])
+    const peak = Number(stderr.toString().match(/Peak:\s+(-?[\d.]+) dBFS/)[1])
+    assert.ok(Math.abs(loudness + 16) < 1, `${loudness} LUFS after ${start} s`)
+    assert.ok(peak <= -1, `peak ${peak} dBFS`)
+    assert.equal(stdout.length / 2, Math.round((start + duration + 0.4) * 48000))
+    for (const at of peaks) assert.ok(stdout.readInt16LE((start + at) * 48000 * 2) > 24000)
+  }
+})
+
 test('flags a line whose action left the page unchanged, from its first press until a second after it', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-unchanged-'))
   t.after(() => rm(directory, { recursive: true, force: true }))

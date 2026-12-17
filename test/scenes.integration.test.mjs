@@ -37,6 +37,7 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   const manifest = join(dir, 'scenes.json')
   // FFmpeg's chapter metadata needs a backslash before these characters.
   const scenes = ['one', 'two', 'three'].map(id => ({ id, title: 'Chapter #' + id + ' \\ a;b=c', record: { url: 'demo.html', flow: 'flow.mjs' } }))
+  scenes[0].record.gpu = 'off'
   scenes[1].record.url = join(dir, 'demo.html')
   scenes[1].record.audio = { path: 'tone.wav' }
   const project = { defaults: { preset: 'draft', viewportWidth: 240, viewportHeight: 160 }, scenes }
@@ -44,6 +45,7 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   const run = retake => recordScenes({ manifest, retake, onProgress: event => events.push(event) })
   await writeFile(manifest, JSON.stringify(project))
   const first = await run()
+  assert.deepEqual(first.chapters[0].graphics, { hardwareAccelerated: false })
   assert.ok(events.some(e => e.scene === 'one' && e.phase === 'capture'))
   assert.ok(events.some(e => e.scene === 'two' && e.phase === 'export' && e.seconds > 0))
   assert.ok(events.some(e => e.scene === 'three' && e.phase === 'assembly' && e.seconds > 0))
@@ -52,6 +54,7 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   scenes[1].card = { duration: 1, background: 'white' }
   await writeFile(manifest, JSON.stringify(project))
   const second = await run(['two'])
+  assert.deepEqual(second.chapters[0].graphics, first.chapters[0].graphics)
   assert.equal(second.chapters[0].take, first.chapters[0].take)
   assert.equal(second.chapters[2].take, first.chapters[2].take)
   assert.notEqual(second.chapters[1].take, first.chapters[1].take)
@@ -81,6 +84,53 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   const resumed = await run()
   assert.deepEqual(resumed.chapters.map(c => c.take), second.chapters.map(c => c.take))
   assert.ok(Math.abs(resumed.chapters[2].contentStart - resumed.chapters[2].start - 2.5) < 1e-6)
+})
+
+test('keeps each imported graphics report and gives each distinct warning once in the movie summary', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-graphics-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const manifest = join(directory, 'project.json')
+  const take = { output: 'sample.mp4', width: 160, height: 120, duration: 1, fps: 30 }
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=160x120:r=30:d=1', '-c:v', 'libx264', join(directory, take.output)])
+  const fallback = { hardwareAccelerated: false, fallbackReason: 'software-rendering', adapter: 'Test GPU', advice: 'Check GPU access.' }
+  const unknown = { hardwareAccelerated: false, fallbackReason: 'graphics-check-unavailable', advice: 'Check the renderer.' }
+  const reports = [
+    { hardwareAccelerated: true, renderer: 'Test GPU' }, { hardwareAccelerated: false }, undefined,
+    fallback, unknown, { ...fallback, advice: fallback.advice + '\r\n' },
+  ]
+  const scenes = []
+  for (const [i, graphics] of reports.entries()) {
+    const file = `take-${i}.json`
+    await writeFile(join(directory, file), JSON.stringify({ ...take, graphics }))
+    scenes.push({ id: `scene-${i}`, title: `Scene ${i}`, take: file })
+  }
+  await writeFile(manifest, JSON.stringify({ scenes: scenes.slice(0, 3) }))
+  const clean = await recordScenes({ manifest })
+  assert.equal(clean.graphics, undefined)
+  assert.ok(!('graphics' in clean.chapters[2]))
+
+  await writeFile(manifest, JSON.stringify({ scenes }))
+  const movie = await recordScenes({ manifest })
+  assert.deepEqual(movie.chapters.map(chapter => chapter.graphics), reports)
+  assert.deepEqual(movie.graphics, { advice: `${fallback.advice}\n${unknown.advice}` })
+
+  // A saved movie can bring back several of the same warnings together.
+  await writeFile(join(directory, 'movie.json'), JSON.stringify(movie))
+  const saved = { id: 'movie', title: 'Movie', take: 'movie.json' }
+  await writeFile(manifest, JSON.stringify({ output: 'extended.mp4', scenes: [saved, scenes.at(-1)] }))
+  const extended = await recordScenes({ manifest })
+  assert.deepEqual(extended.graphics, movie.graphics)
+
+  // Keep only the clean chapters, then only one of the two warnings from the saved movie.
+  await writeFile(manifest, JSON.stringify({ output: 'clean.mp4', scenes: [{ ...saved, cuts: [[3, 6]] }] }))
+  const trimmed = await recordScenes({ manifest })
+  assert.equal(trimmed.graphics, undefined)
+  assert.equal(trimmed.chapters[0].graphics, undefined)
+
+  await writeFile(manifest, JSON.stringify({ output: 'partial.mp4', scenes: [{ ...saved, cuts: [[3, 4], [5, 6]] }] }))
+  const partial = await recordScenes({ manifest })
+  assert.deepEqual(partial.graphics, { advice: unknown.advice })
+  assert.deepEqual(partial.chapters[0].graphics, partial.graphics)
 })
 
 test('scene workers inherit preloads, reload helpers on retake and preserve the selection on abort', async t => {
