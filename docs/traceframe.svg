@@ -1,20 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="224" height="62" viewBox="-16 -5 256 72" role="img" aria-label="Traceframe by MilkStraw AI">
   <title>Traceframe by MilkStraw AI</title>
-  <!-- GitHub selects a transparent view. The plain image carries its own background for npm. -->
+  <!-- npm keeps only the fallback image, so its background and lettering change together. -->
   <style>
-    view:target ~ rect { display: none; }
-    #dark:target ~ g .ink { fill: #FFFAF2; }
-    #dark:target ~ .by { fill: #a4aeb8; }
-    #dark:target ~ g .milkstraw { fill: white; }
     @media (prefers-color-scheme: dark) {
       rect { fill: #1a1a1a; }
-      #light:not(:target) ~ g .ink { fill: #FFFAF2; }
-      #light:not(:target) ~ .by { fill: #a4aeb8; }
-      #light:not(:target) ~ g .milkstraw { fill: white; }
+      .ink { fill: #FFFAF2; }
+      .by { fill: #a4aeb8; }
+      .milkstraw { fill: white; }
     }
   </style>
-  <view id="light" viewBox="0 0 224 62"/>
-  <view id="dark" viewBox="0 0 224 62"/>
   <rect x="-16" y="-5" width="256" height="72" rx="11" fill="white"/>
   <g transform="scale(0.358974359)">
     <g transform="translate(-2 0) scale(.98)">

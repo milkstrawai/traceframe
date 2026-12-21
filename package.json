@@ -26,6 +26,8 @@
   "files": [
     "src",
     "docs/traceframe.svg",
+    "docs/traceframe-dark.svg",
+    "docs/traceframe-light.svg",
     "docs/recording-flows.md",
     "docs/flow-api.md",
     "docs/cli-and-api.md",

@@ -5,6 +5,20 @@ import { readFile, readdir } from 'node:fs/promises'
 const root = new URL('../', import.meta.url)
 const read = path => readFile(new URL(path, root), 'utf8')
 
+test('GitHub has a separate static logo for each theme and npm keeps its fallback', async () => {
+  const header = (await read('README.md')).split('</picture>')[0]
+  const { files } = JSON.parse(await read('package.json'))
+  // WebKit can keep the first image when GitHub switches only the SVG fragment after load.
+  for (const theme of ['light', 'dark']) {
+    const file = `docs/traceframe-${theme}.svg`
+    assert.ok(header.includes(`media="(prefers-color-scheme: ${theme})" srcset="${file}"`))
+    assert.ok(files.includes(file))
+    assert.doesNotMatch(await read(file), /prefers-color-scheme|:target/)
+  }
+  assert.ok(header.includes('<img src="docs/traceframe.svg"'))
+  assert.ok(files.includes('docs/traceframe.svg'))
+})
+
 test('installation commands and version references agree with the pinned dependencies', async () => {
   const { dependencies, devDependencies } = JSON.parse(await read('package.json'))
   const phononVersion = devDependencies['phonon-tts']
