@@ -16,6 +16,8 @@ test('finds a word in a line regardless of case and punctuation', () => {
   assert.equal(wordIndex('Go to settings, choose Billing, and update the card.', 'Billing'), 4)
   assert.equal(wordIndex('Click the Next.js tab.', 'Next.js'), 2)
   assert.equal(wordIndex('Open the billing page now.', 'billing page'), 2)
+  assert.equal(wordIndex('Press - or + to zoom.', '+'), 3)
+  assert.equal(wordIndex('Go now, go now.', 'go now', 1), 2)
   assert.equal(wordIndex(line, 'Cancel'), -1)
   assert.equal(wordIndex(line, ''), -1)
 })

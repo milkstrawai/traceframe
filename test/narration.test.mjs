@@ -81,6 +81,47 @@ test('presses as the clicked word is said', async () => {
   assert.ok(line.start - calledAt >= -EARLY && line.start - calledAt < LATE)
 })
 
+test('starts callbacks at successive spoken words even during a slow first callback', async () => {
+  const text = 'Go now, go now.'
+  const { narration, clock, say } = setup({ clips: { [text]: clip(0.05, 0.25, 0.2, 0.3) }, latency: 0.25 })
+  const times = []
+  const done = Promise.withResolvers()
+  await say(text, { captionText: 'Twice', cues: [
+    { on: 'GO NOW', run: () => { times.push(secondsSince(clock)); return done.promise } },
+    { on: 'go', run: () => { times.push(secondsSince(clock)); done.resolve() } },
+  ] })
+  const [line] = narration.lines
+  assert.ok(line.start >= 0.2 - EARLY)
+  assert.equal(times.length, 2)
+  for (const [i, offset] of [0.05, 0.5].entries()) {
+    assert.ok(Math.abs(times[i] - line.start - offset) < LATE, `cue ${i} at ${times[i] - line.start}`)
+  }
+})
+
+test('rejects invalid or out-of-order cues before starting speech or callbacks', async () => {
+  const say = createNarration({ rate: RATE, speak: () => assert.fail('synthesized') }).narrator({ clock: Date.now() })
+  const cue = { on: 'Save', run: () => assert.fail('ran') }
+  for (const cues of [null, [], {}, [null], [{ on: 'Save' }], [{ ...cue, run: true }], [{ ...cue, on: ' ' }],
+    [cue, cue], [cue, { ...cue, on: 'Open' }], [{ ...cue, on: 'Apply' }]]) {
+    await assert.rejects(say(LINE, { cues, captionText: 'Apply' }), { code: 'INVALID_FLOW' })
+  }
+  await assert.rejects(say(LINE, { cues: [cue], click: {}, on: 'Open' }), { code: 'INVALID_FLOW' })
+  await assert.rejects(say(LINE, { cues: [cue], during() {} }), { code: 'INVALID_FLOW' })
+})
+
+test('a cue failure cancels later cues and a caught failure leaves the next line usable', async () => {
+  const { narration, say } = setup({ clips: { [LINE]: clip(0, 0.24), 'Next.': clip(0, 0.08) } })
+  const failure = new Error('animation failed')
+  let fired = false
+  await assert.rejects(say(LINE, { cues: [
+    { on: 'Open', run: async () => { throw failure } },
+    { on: 'Save', run: () => { fired = true } },
+  ] }), error => error === failure)
+  await say('Next.')
+  assert.equal(fired, false)
+  assert.deepEqual(narration.lines.map(line => line.text), ['Next.'])
+})
+
 test('sets off for a clicked word by the text guess while the audio is not ready yet', async () => {
   const { narration, say, clicks, clock } = setup({ clips: { [LINE]: THEN_AT_1_35 }, latency: 1.5, elapsed: 5 })
   const calledAt = secondsSince(clock)

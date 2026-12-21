@@ -5,12 +5,27 @@ import { runFiles } from './config.mjs'
 import { TraceframeError } from './errors.mjs'
 import { runCommand } from './ffmpeg.mjs'
 import { DWELL_SECONDS, MOVE_SECONDS, secondsSince } from './flow.mjs'
-import { guessFromText, wordIndex, wordStart } from './word-timing.mjs'
+import { guessFromText, wordIndex, wordStart, wordStarts } from './word-timing.mjs'
 
 // Quiet after a line before say() returns.
 const GAP = 0.3
 // How long after a line and its action ends their result may take to show on the page, in seconds.
 const SETTLE = 1
+
+// Resolve in spoken order before starting any action. Repeating a cue picks the next occurrence.
+function wordCues(text, cues) {
+  if (!Array.isArray(cues) || !cues.length) throw new TraceframeError('say() cues must be a non-empty array.', { code: 'INVALID_FLOW' })
+  let from = 0
+  return Array.from(cues, cue => {
+    if (typeof cue?.on !== 'string' || !cue.on.trim() || typeof cue.run !== 'function') {
+      throw new TraceframeError('Each say() cue needs a word or phrase in on and a run function.', { code: 'INVALID_FLOW' })
+    }
+    const index = wordIndex(text, cue.on, from)
+    if (index < 0) throw new TraceframeError(`say() could not find "${cue.on}" in order in "${text}".`, { code: 'INVALID_FLOW' })
+    from = index + 1
+    return { index, run: cue.run }
+  })
+}
 
 // The lines a flow says. `speak(text)` resolves to a line's Float32 samples at `rate`, and `drawCaptions` saves the
 // caption images (see captions.mjs).
@@ -26,7 +41,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     let turn = Promise.resolve()
 
     // Starts a line's speech and its action together.
-    function startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid }) {
+    async function startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid, cues }) {
       flowSignal?.throwIfAborted()
       const calledAt = secondsSince(clock)
       const audio = speak(text)
@@ -34,14 +49,25 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const stop = new AbortController()
       const signal = flowSignal ? AbortSignal.any([flowSignal, stop.signal]) : stop.signal
       const sleepUntil = (seconds, options) => delay(Math.max(0, seconds - secondsSince(clock)) * 1000, undefined, { signal, ...options })
-      const line = { text, caption, captionText, avoid, calledAt, acted: typeof during === 'function' || index !== undefined }
+      let start = calledAt
+      if (cues) {
+        const times = wordStarts(text, await audio, rate)
+        signal.throwIfAborted()
+        // Fit speech around the first cue if synthesis took longer than the words before it.
+        start = Math.max(0, start, secondsSince(clock) - times[cues[0].index])
+        during = () => Promise.all(cues.map(async ({ index, run }) => {
+          await sleepUntil(start + times[index])
+          signal.throwIfAborted()
+          return run()
+        }))
+      }
+      const line = { text, caption, captionText, avoid, calledAt, cued: Boolean(cues), acted: typeof during === 'function' || index !== undefined }
       const action = Promise.resolve().then(during).finally(() => {
         if (typeof during === 'function') line.actionEndedAt = secondsSince(clock)
       })
       action.catch((error) => stop.abort(error))
 
       async function speech() {
-        let start = calledAt
         if (index !== undefined) {
           const lead = (duration ?? MOVE_SECONDS) + (dwell ?? DWELL_SECONDS)
           // Set off when the word is due: by the text's guess, or by the audio's once it is ready. The guess's timer
@@ -73,18 +99,22 @@ export function createNarration({ rate, speak, drawCaptions }) {
     }
 
     return async function say(text, options = {}) {
-      const { during, click: target, on, duration, dwell, caption, captionText, avoid } = typeof options === 'function' ? { during: options } : options
+      const { during, click: target, on, duration, dwell, caption, captionText, avoid, cues: requested } = typeof options === 'function' ? { during: options } : options
       if (typeof text !== 'string' || !text.trim()) throw new TraceframeError('say() needs the text to speak.', { code: 'INVALID_FLOW' })
       if ((target === undefined) !== (on === undefined)) throw new TraceframeError('say() needs both click and on to click as a word is said.', { code: 'INVALID_FLOW' })
       const index = on === undefined ? undefined : wordIndex(text, on)
       if (index < 0) throw new TraceframeError(`say() can click only on a word in the line: "${on}" is not in "${text}".`, { code: 'INVALID_FLOW' })
+      if (requested !== undefined && (during !== undefined || target !== undefined)) {
+        throw new TraceframeError('Use say() cues without during or a timed click.', { code: 'INVALID_FLOW' })
+      }
+      const cues = requested === undefined ? undefined : wordCues(text, requested)
       if (![undefined, 'top', 'bottom'].includes(caption)) throw new TraceframeError('say() caption must be top or bottom.', { code: 'INVALID_FLOW' })
       if (captionText !== undefined && (typeof captionText !== 'string' || !captionText.trim())) {
         throw new TraceframeError('say() captionText must be a non-empty string.', { code: 'INVALID_FLOW' })
       }
       const line = turn.then(async () => {
         const box = captions && !caption ? await captionSubject(avoid, flowSignal, checkPage) : undefined
-        return startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: box })
+        return startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: box, cues })
       })
       turn = line.then(({ speech, audio }) => Promise.allSettled([speech, audio])).catch(() => {})
       const { speech, action } = await line
@@ -107,7 +137,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const { text, captionText, start, samples, actionEndedAt, click } = line
       const end = start + samples.length / rate
       const overrun = Math.max(0, Math.round(((actionEndedAt ?? end) - end) * 1000) / 1000)
-      if (overrun > 0) console.error(`traceframe: The during action for narration line ${index + 1} finished ${overrun} s after the line ended.`)
+      if (overrun > 0) console.error(`traceframe: The ${line.cued ? 'last cue' : 'during action'} for narration line ${index + 1} finished ${overrun} s after the line ended.`)
       const unchanged = unchangedPage(line, end, trace, pictures)
       if (unchanged) {
         console.error(`traceframe: Narration line ${index + 1} ran an action, but the page did not change from ${Math.max(0, unchanged.from).toFixed(1)} s to ${unchanged.until.toFixed(1)} s. Check that the action worked.`)

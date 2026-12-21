@@ -102,7 +102,7 @@ Small changes such as a blinking caret and similar changes at both edges rarely 
 
 ## Voice-over
 
-Enable `voice` and await each `say()`. A line starts when called unless a timed click needs a longer approach. Speech plays one line at a time. The call waits for the line, a 0.3-second pause, and any accompanying action.
+Enable `voice` and await each `say()`. A line starts when called unless a timed click or word cue needs more preparation time. Speech plays one line at a time. The call waits for the line, a 0.3-second pause, and any accompanying action.
 
 ```js
 await say('Here is our question.', () => hover(message))
@@ -119,10 +119,29 @@ With `click` and `on`, **`during` starts before the click**. Here, `reply.waitFo
 | --- | --- |
 | `during` | Run a function alongside speech. Pass it directly as the second argument or use `{ during }`. If the action fails, `say` rejects immediately and omits unfinished speech. A nested `say` queues behind the current speech. |
 | `click`, `on` | Click a locator on the first case-insensitive match of a spoken word or phrase. Supply both options. `duration` and `dwell` work as for `click()`. |
-| `captionText` | Display different text, e.g. speak `'sixty-three cents'` and show `'$0.63'`. For a name, use phonetic spelling in the spoken line and the correct spelling here. Click timing matches the spoken text. |
+| `cues` | [Time actions to several words](#word-cues) in one line. Use this separately from `during` and `click`. |
+| `captionText` | Display different text, e.g. speak `'sixty-three cents'` and show `'$0.63'`. For a name, use phonetic spelling in the spoken line and the correct spelling here. Clicks and cues match the spoken text. |
 | `avoid`, `caption` | Choose [caption placement](#captions) for this line. |
 
 [Phonon](https://huggingface.co/gradium/phonon-31m-en) reads English, including numbers and common abbreviations. It supplies no word timings. Traceframe estimates word starts from the text and audio. In a test of 24 lines, the median error was 0.05 seconds and the largest was 0.21 seconds.
+
+### Word cues
+
+Use `run` to start a page animation as the narrator says a word, without a click. Here the page’s CSS animates each step when it gains the `active` class.
+
+```js
+const reveal = id => page.locator(id).evaluate(el => el.classList.add('active'))
+await say('We packed the order on Monday and shipped it on Tuesday.', {
+  cues: [
+    { on: 'Monday', run: () => reveal('#packed') },
+    { on: 'Tuesday', run: () => reveal('#shipped') },
+  ],
+})
+```
+
+List cues in spoken order. Each `on` matches the next occurrence of a word or phrase, ignoring case and surrounding punctuation. Repeat a word to cue its next occurrence. A missing or out-of-order match fails before any action starts.
+
+Callbacks can overlap. Each starts at its own estimated word time and `say()` waits for their returned promises. If one fails, `say()` rejects and cancels pending cues. Callbacks already running can still finish.
 
 ### Voice setup
 
@@ -139,7 +158,7 @@ With voice enabled, check `lineCount` and `lines`. An exported spoken line adds 
 | `text`, `captionText` | Spoken text and any caption override. |
 | `start`, `end` | Seconds from the first frame, excluding the pause after speech. |
 | `click: { word, at }` | For word-timed clicks, the word and timestamp of the cursor pulse at the press. |
-| `overrun` | Seconds the `during` action ran past the end of speech, or zero. A positive value triggers a warning. |
+| `overrun` | Seconds the `during` action or last finishing cue ran past the end of speech, or zero. A positive value triggers a warning. |
 | `pageUnchanged` | `true` if an action produced no detected picture change from its first press (or line start without a press) through one second after both speech and action finished. |
 
 A pointer or scroll helper without a click skips this last check, even if the action also pressed keys. A blinking caret, an animation, or the next action can hide a missed step. Wait for results **before** describing them. A `during` callback that only checks an existing result can trigger a warning.
