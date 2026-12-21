@@ -1,11 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="224" height="62" viewBox="0 0 224 62" role="img" aria-label="Traceframe by MilkStraw AI">
+<svg xmlns="http://www.w3.org/2000/svg" id="dark" width="224" height="62" viewBox="0 0 224 62" role="img" aria-label="Traceframe by MilkStraw AI">
   <title>Traceframe by MilkStraw AI</title>
+  <!-- npm keeps the fallback image on white. GitHub can request #dark in the README. -->
   <style>
-    @media (prefers-color-scheme: dark) {
-      .ink { fill: #FFFAF2; }
-      .by { fill: #a4aeb8; }
-      .milkstraw { fill: #FFFFFF; }
-    }
+    #dark:target .ink { fill: #FFFAF2; }
+    #dark:target .by { fill: #a4aeb8; }
+    #dark:target .milkstraw { fill: #FFFFFF; }
   </style>
   <g transform="scale(0.358974359)">
     <g transform="translate(-2 0) scale(.98)">
