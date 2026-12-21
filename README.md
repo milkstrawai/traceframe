@@ -1,6 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/traceframe.svg#dark">
+    <source media="(prefers-color-scheme: light)" srcset="docs/traceframe.svg#light">
     <img src="docs/traceframe.svg" width="224" height="62" alt="Traceframe by MilkStraw AI">
   </picture>
 </p>
