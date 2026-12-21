@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="224" height="62" viewBox="-16 -5 256 72" role="img" aria-label="Traceframe by MilkStraw AI">
   <title>Traceframe by MilkStraw AI</title>
-  <!-- npm keeps only the fallback image, so its background and lettering change together. -->
+  <!-- Keep lettering and background together even when the page and OS themes disagree. -->
   <style>
     @media (prefers-color-scheme: dark) {
       rect { fill: #1a1a1a; }
