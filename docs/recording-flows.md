@@ -227,7 +227,7 @@ For the bundled demo, use `summary=.traceframe/walkthrough.json`. Check the puls
 
 ## Common recording tasks
 
-[Logins](#save-and-switch-login-state) · [Typing and uploads](#type-and-upload-files) · [Clipped targets](#reveal-a-clipped-target) · [Popups](#recording-a-popup) · [Captions](#add-captions-and-reading-time) · [Startup settings](#set-the-theme-headers-or-locale-before-startup) · [Video playback](performance.md#check-video-playback) · [Page audio](cli-and-api.md#add-audio)
+[Logins](#save-and-switch-login-state) · [Typing and uploads](#type-and-upload-files) · [Clipped targets](#reveal-a-clipped-target) · [Popups](#recording-a-popup) · [Word cues](#point-to-items-by-name) · [Captions](#add-captions-and-reading-time) · [Startup settings](#set-the-theme-headers-or-locale-before-startup) · [Video playback](performance.md#check-video-playback) · [Page audio](cli-and-api.md#add-audio)
 
 ### Save and switch login state
 
@@ -305,6 +305,10 @@ export default async function ({ page, click, switchPage, wait }) {
 ```
 
 The pointer and clock carry over. The last picture stays on screen until the new page sends a frame. Switch back explicitly even if the popup closes.
+
+### Point to items by name
+
+When the narrator lists several columns or controls, pair each name with its locator using [word cues](flow-api.md#word-cues). A single `hover()` leaves the pointer on one item for the whole line. Use `run` on a cue to reveal or animate something on that word. Watch the result at normal speed. If the pointer rushes through the list, give the names more space in the narration.
 
 ### Add captions and reading time
 

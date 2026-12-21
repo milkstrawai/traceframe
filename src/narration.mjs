@@ -5,7 +5,7 @@ import { runFiles } from './config.mjs'
 import { TraceframeError } from './errors.mjs'
 import { runCommand } from './ffmpeg.mjs'
 import { DWELL_SECONDS, MOVE_SECONDS, secondsSince } from './flow.mjs'
-import { guessFromText, wordIndex, wordStart, wordStarts } from './word-timing.mjs'
+import { createWordMatcher, guessFromText, wordIndex, wordStart, wordStarts } from './word-timing.mjs'
 
 // Quiet after a line before say() returns.
 const GAP = 0.3
@@ -15,16 +15,49 @@ const SETTLE = 1
 // Resolve in spoken order before starting any action. Repeating a cue picks the next occurrence.
 function wordCues(text, cues) {
   if (!Array.isArray(cues) || !cues.length) throw new TraceframeError('say() cues must be a non-empty array.', { code: 'INVALID_FLOW' })
-  let from = 0
+  const next = createWordMatcher(text)
   return Array.from(cues, cue => {
-    if (typeof cue?.on !== 'string' || !cue.on.trim() || typeof cue.run !== 'function') {
-      throw new TraceframeError('Each say() cue needs a word or phrase in on and a run function.', { code: 'INVALID_FLOW' })
+    if (typeof cue?.on !== 'string' || (cue.hover === undefined && cue.run === undefined)
+      || (cue.hover !== undefined && typeof cue.hover?.boundingBox !== 'function')
+      || (cue.run !== undefined && typeof cue.run !== 'function')) {
+      throw new TraceframeError('Each say() cue needs on and a hover locator, a run function, or both.', { code: 'INVALID_FLOW' })
     }
-    const index = wordIndex(text, cue.on, from)
+    const index = next(cue.on)
     if (index < 0) throw new TraceframeError(`say() could not find "${cue.on}" in order in "${text}".`, { code: 'INVALID_FLOW' })
-    from = index + 1
-    return { index, run: cue.run }
+    return { index, run: cue.run, hover: cue.hover }
   })
+}
+
+// One pointer visits targets in sequence. For close words, reserve part of the interval to rest on
+// the previous target. Callbacks run independently so a slow one cannot delay another word.
+function planCues(cues, times, { clock, line, sleepUntil, point, signal }) {
+  const now = secondsSince(clock)
+  let start = Math.max(0, line.calledAt)
+  let previous = -Infinity
+  for (const cue of cues) {
+    cue.at = times[cue.index]
+    cue.lead = cue.hover ? Math.min(MOVE_SECONDS, (cue.at - previous) * 0.6) : 0
+    if (cue.hover) previous = cue.at
+    // Leave time for the first move even when the first word is a cue or synthesis is slow.
+    start = Math.max(start, now + cue.lead - cue.at)
+  }
+  async function schedule(at, action, ready) {
+    await Promise.all([sleepUntil(start + at), ready])
+    signal.throwIfAborted()
+    line.firstCueAt ??= secondsSince(clock)
+    return action()
+  }
+  function during() {
+    let arrival
+    const callbacks = []
+    for (const { hover, run, at, lead } of cues) {
+      if (hover) arrival = schedule(at - lead, () => point(hover, start + at, signal), arrival)
+      // A transition can remove its own target, so finish that hover before running it.
+      if (run) callbacks.push(schedule(at, run, hover ? arrival : undefined))
+    }
+    return Promise.all([arrival, ...callbacks])
+  }
+  return { start, during }
 }
 
 // The lines a flow says. `speak(text)` resolves to a line's Float32 samples at `rate`, and `drawCaptions` saves the
@@ -35,7 +68,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
 
   // The flow's say() helper. `click(locator, options, line)` is the flow's click: it waits for `line.beforePress`
   // before it presses, does not press once `line.signal` aborts, and returns when it pressed.
-  function narrator({ clock, signal: flowSignal, click, captions = true, checkPage }) {
+  function narrator({ clock, signal: flowSignal, click, point, captions = true, checkPage }) {
     // Lines are spoken one at a time: each waits for the speech before it to end and its audio to be made, even when
     // a say() is not awaited or an earlier one failed.
     let turn = Promise.resolve()
@@ -49,19 +82,15 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const stop = new AbortController()
       const signal = flowSignal ? AbortSignal.any([flowSignal, stop.signal]) : stop.signal
       const sleepUntil = (seconds, options) => delay(Math.max(0, seconds - secondsSince(clock)) * 1000, undefined, { signal, ...options })
+      const line = { text, caption, captionText, avoid, calledAt, acted: Boolean(cues) || typeof during === 'function' || index !== undefined }
       let start = calledAt
       if (cues) {
         const times = wordStarts(text, await audio, rate)
         signal.throwIfAborted()
-        // Fit speech around the first cue if synthesis took longer than the words before it.
-        start = Math.max(0, start, secondsSince(clock) - times[cues[0].index])
-        during = () => Promise.all(cues.map(async ({ index, run }) => {
-          await sleepUntil(start + times[index])
-          signal.throwIfAborted()
-          return run()
-        }))
+        const plan = planCues(cues, times, { clock, line, sleepUntil, point, signal })
+        start = plan.start
+        during = plan.during
       }
-      const line = { text, caption, captionText, avoid, calledAt, cued: Boolean(cues), acted: typeof during === 'function' || index !== undefined }
       const action = Promise.resolve().then(during).finally(() => {
         if (typeof during === 'function') line.actionEndedAt = secondsSince(clock)
       })
@@ -137,7 +166,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const { text, captionText, start, samples, actionEndedAt, click } = line
       const end = start + samples.length / rate
       const overrun = Math.max(0, Math.round(((actionEndedAt ?? end) - end) * 1000) / 1000)
-      if (overrun > 0) console.error(`traceframe: The ${line.cued ? 'last cue' : 'during action'} for narration line ${index + 1} finished ${overrun} s after the line ended.`)
+      if (overrun > 0) console.error(`traceframe: ${line.firstCueAt !== undefined ? 'A cue' : 'The during action'} for narration line ${index + 1} finished ${overrun} s after the line ended.`)
       const unchanged = unchangedPage(line, end, trace, pictures)
       if (unchanged) {
         console.error(`traceframe: Narration line ${index + 1} ran an action, but the page did not change from ${Math.max(0, unchanged.from).toFixed(1)} s to ${unchanged.until.toFixed(1)} s. Check that the action worked.`)
@@ -193,7 +222,7 @@ async function writeNarration(track, rate, path, signal) {
   }
 }
 
-// When a line's action left the page as it was: no new picture from its first press, or from its start if it pressed
+// When a line's action left the page as it was: no new picture from its first press, or from its first action if it pressed
 // nothing, until SETTLE seconds after the line and its action end. A line whose action used a pointer or scroll helper
 // but clicked nothing is not judged, since pointing at something need not change the page; Traceframe cannot see key
 // presses. Presses and pointer use count while the action runs; the first picture, from before anything happened,
@@ -201,9 +230,10 @@ async function writeNarration(track, rate, path, signal) {
 function unchangedPage(line, end, trace, pictures) {
   if (!line.acted) return undefined
   const actionEnd = Math.max(line.actionEndedAt ?? -Infinity, line.click?.at ?? -Infinity)
-  const during = ({ at }) => at >= line.calledAt && at <= actionEnd
+  const actionStart = line.firstCueAt ?? line.calledAt
+  const during = ({ at }) => at >= actionStart && at <= actionEnd
   const pressed = trace.clicks.find(during)
   if (!pressed && trace.targets.some(during)) return undefined
-  const from = pressed?.at ?? line.calledAt, until = Math.max(end, actionEnd) + SETTLE
+  const from = pressed?.at ?? actionStart, until = Math.max(end, actionEnd) + SETTLE
   return pictures.some(({ at }, index) => index > 0 && at > from && at <= until) ? undefined : { from, until }
 }

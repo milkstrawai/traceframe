@@ -122,8 +122,11 @@ test('reports why a target could not be checked for enabled, other than a timeou
 
 test('stops at the move limit', async () => {
   const { api, trace } = setup()
-  trace.moves.push(...Array(100).fill({}))
-  await assert.rejects(api.move({ x: 50, y: 50 }, { duration: 0.01 }), { code: 'FLOW_LIMIT' })
+  trace.moves.push(...Array(99).fill({}))
+  const move = () => api.move({ x: 50, y: 50 }, { duration: 0.01 })
+  const results = await Promise.allSettled([move(), move()])
+  assert.equal(trace.moves.length, 100)
+  assert.equal(results.find(r => r.status === 'rejected').reason.code, 'FLOW_LIMIT')
 })
 
 test('stops at the click limit', async () => {

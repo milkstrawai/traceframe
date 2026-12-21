@@ -77,7 +77,7 @@ When an explicit `scroll()` stalls or receives too few frames, Traceframe warns 
 | Limit | Value |
 | --- | --- |
 | Default function, including speech and waits | 120 seconds. Raise with `--flow-timeout 300` or `flowTimeout: 300`. Playwright’s own timeouts still apply. |
-| Pointer events per flow | 100 moves and 100 clicks. A click can also add a move. |
+| Pointer events per flow | 100 moves and 100 clicks. Clicks and hover cues count toward the move limit when they move the pointer. |
 | Individual `duration`, `dwell`, or `wait` | Up to 30 seconds. Zero is valid for dwell, wait, and scroll duration. |
 
 Call `mark('reply visible')` when the result appears. The summary records `{ name, at }` in call order, with `at` in seconds from the first frame. Names must be nonempty. Repeated names are allowed, but a [cut](cli-and-api.md#cut-waits-and-hold-the-result) needs a unique name. Marks stop when the flow returns, throws, settles asynchronously, or is cancelled. To create MP4 chapters, use [scenes](cli-and-api.md#scenes).
@@ -127,6 +127,21 @@ With `click` and `on`, **`during` starts before the click**. Here, `reply.waitFo
 
 ### Word cues
 
+Give `say()` a non-empty list of cues. Each cue pairs `on` with a Playwright locator in `hover`, a callback in `run`, or both. To point without clicking, name each target in the order the narrator mentions it.
+
+```js
+const column = name => page.getByRole('columnheader', { name, exact: true })
+await say('Read across the three columns: packed, shipped, and delivered.', {
+  cues: [
+    { on: 'packed', hover: column('Packed') },
+    { on: 'shipped', hover: column('Shipped') },
+    { on: 'delivered', hover: column('Delivered') },
+  ],
+})
+```
+
+Traceframe starts moving **before** the word and shortens the trip between closely spaced names. Scroll the targets into view and finish any `switchPage()` before the line starts. A target that appears late can delay arrival. Let layout animations finish first. If a target moves out from under the pointer during arrival, `say()` fails with `FLOW_TARGET_MOVED`. Avoid moving the pointer yourself in a cue callback.
+
 Use `run` to start a page animation as the narrator says a word, without a click. Here the page’s CSS animates each step when it gains the `active` class.
 
 ```js
@@ -139,9 +154,13 @@ await say('We packed the order on Monday and shipped it on Tuesday.', {
 })
 ```
 
-List cues in spoken order. Each `on` matches the next occurrence of a word or phrase, ignoring case and surrounding punctuation. Repeat a word to cue its next occurrence. A missing or out-of-order match fails before any action starts.
+List cues in spoken order. Each `on` matches the next occurrence of a word or phrase, ignoring case and surrounding punctuation. The search resumes after the whole matched phrase. A missing or out-of-order match fails before any action starts.
 
-Callbacks can overlap. Each starts at its own estimated word time and `say()` waits for their returned promises. If one fails, `say()` rejects and cancels pending cues. Callbacks already running can still finish.
+For column A, say “This table has columns A, B and C.” In “Here’s a table,” the article “a” would match first. For a symbol on its own, use the same symbol in `on` and the spoken line. Both timed clicks and cues distinguish a hyphen (`-`) from an em dash (`—`).
+
+An early cue can add a pause while Traceframe prepares the audio and moves the pointer. A few introductory words before the first cue can shorten that pause.
+
+Callbacks can overlap. Each starts at its own estimated word time and `say()` waits for their returned promises. When a cue has both `hover` and `run`, the callback waits for that hover to finish so it can safely change the target. If a cue fails, `say()` rejects and cancels pending cues. Callbacks already running can still finish.
 
 ### Voice setup
 
@@ -159,7 +178,7 @@ With voice enabled, check `lineCount` and `lines`. An exported spoken line adds 
 | `start`, `end` | Seconds from the first frame, excluding the pause after speech. |
 | `click: { word, at }` | For word-timed clicks, the word and timestamp of the cursor pulse at the press. |
 | `overrun` | Seconds the `during` action or last finishing cue ran past the end of speech, or zero. A positive value triggers a warning. |
-| `pageUnchanged` | `true` if an action produced no detected picture change from its first press (or line start without a press) through one second after both speech and action finished. |
+| `pageUnchanged` | `true` if an action produced no detected picture change from its first press through one second after both speech and action finished. Without a press, the check starts at the first cue or the start of the `during` action. |
 
 A pointer or scroll helper without a click skips this last check, even if the action also pressed keys. A blinking caret, an animation, or the next action can hide a missed step. Wait for results **before** describing them. A `during` callback that only checks an existing result can trigger a warning.
 

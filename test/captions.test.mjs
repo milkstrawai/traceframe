@@ -28,6 +28,7 @@ test('moves a caption to the top when it would cover the element in use', () => 
 test('moves a caption to the top when the pointer moves through it, but not for a resting pointer', () => {
   const across = { at: 1.5, duration: 0.8, from: { x: 100, y: 740 }, to: { x: 1200, y: 740 } }
   assert.equal(position(caption, trace({ moves: [across] })), 'top')
+  assert.equal(position(caption, trace({ moves: [{ ...across, progress: 0.05 }] })), 'bottom')
   const done = { at: 0, duration: 0.5, from: { x: 100, y: 100 }, to: { x: 600, y: 740 } }
   assert.equal(position(caption, trace({ moves: [done] })), 'bottom')
 })

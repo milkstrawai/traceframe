@@ -19,11 +19,21 @@ const ONES = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'ei
 const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
 
 // The index of `word` (one word or several) among the words of `text`, or -1.
-export function wordIndex(text, word, from = 0) {
+export function wordIndex(text, word) {
+  return createWordMatcher(text)(word)
+}
+
+// Match cues in order, resuming after the entire previous phrase.
+export function createWordMatcher(text) {
   const list = words(text).map(({ core }) => core.toLowerCase())
-  const wanted = words(word).map(({ core }) => core.toLowerCase())
-  if (!wanted.length) return -1
-  return list.findIndex((_, index) => index >= from && wanted.every((part, offset) => list[index + offset] === part))
+  let from = 0
+  return word => {
+    const wanted = words(word).map(({ core }) => core.toLowerCase())
+    if (!wanted.length) return -1
+    const index = list.findIndex((_, i) => i >= from && wanted.every((part, offset) => list[i + offset] === part))
+    if (index >= 0) from = index + wanted.length
+    return index
+  }
 }
 
 // Seconds from the start of the spoken line to word `index`, before the audio exists.
@@ -88,8 +98,8 @@ function words(text) {
     const parts = said.split(/[\s./-]+/).filter(Boolean)
     const after = token.slice(token.indexOf(core) + core.length)
     return {
-      // A symbol can itself be the name of a control, as in "Press + to zoom".
-      core: core || token,
+      // Strip wrappers from a symbol label, keeping the label itself (e.g. “?” or !=).
+      core: core || token.replace(/^[“‘"'(]*(.+?)[”’"'),.:;!?]*$/u, '$1'),
       syllables: parts.reduce((sum, part) => sum + syllables(part), 0) || 1,
       letters: parts.join('').replace(/[^a-z]/gi, '').length || 1,
       stop: /[.!?]/.test(after) ? 'stop' : /[,;:]|[—–-]$/.test(after) ? 'comma' : undefined,

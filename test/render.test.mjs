@@ -30,6 +30,13 @@ test('draws one cursor segment per move and one pulse per click', () => {
   assert.match(script, /\[final\]$/)
 })
 
+test('a cancelled move stops partway along its original easing curve', () => {
+  const from = { x: 0, y: 0 }, to = { x: 600, y: 120 }
+  const trace = { initialPointer: from, moves: [{ at: 1, duration: 0.5, from, to, progress: 0.25 }], clicks: [] }
+  const { script } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 60, overlayEofAction: 'pass' })
+  assert.ok(script.includes('clip((t-1)/0.5,0,0.25)'))
+})
+
 test('draws captions over the page and under the click pulses and cursor', () => {
   const trace = { initialPointer: { x: 10, y: 20 }, moves: [{ at: 0, duration: 0.5, from: { x: 10, y: 20 }, to: { x: 50, y: 60 } }], clicks: [{ at: 1, point: { x: 50, y: 60 } }] }
   const captions = [{ path: 'one.png', start: 0.5, end: 1.5, x: 10, y: 20 }, { path: 'two.png', start: 2, end: 3.25, x: 30, y: 40 }]

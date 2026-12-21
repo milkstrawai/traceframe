@@ -44,7 +44,7 @@ function voiceSettings(voice) {
   throw new TraceframeError('Flow voice must be true, false or { captions: true | false }.', { code: 'INVALID_FLOW' })
 }
 
-// The pointer timeline that render.mjs draws. Flow helpers add moves ({ at, duration, from, to }) and clicks
+// The pointer timeline that render.mjs draws. Flow helpers add moves ({ at, duration, from, to, progress }) and clicks
 // ({ at, point }), and the capture sets `end` when the flow returns. Times are seconds from `clock`, the epoch
 // milliseconds of the first video frame. Targets ({ at, box }) are the elements the pointer sets off for, which
 // captions keep clear of; one without a box, from move() or scroll(), ends the one before.
@@ -61,25 +61,29 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
-  const movePointer = async (point, duration) => {
-    signal?.throwIfAborted()
-    assertBelowLimit(trace.moves, LIMITS.maxMoves, 'move')
+  const movePointer = async (point, duration, moveSignal = signal) => {
+    moveSignal?.throwIfAborted()
     const from = pointer
     const to = { x: point.x, y: point.y }
-    trace.moves.push({ at: secondsSince(clock), duration, from, to })
+    const move = { at: secondsSince(clock), duration, from, to, progress: 0 }
 
     // Each sample follows the clock, so a late sample skips ahead instead of slowing the move down.
     const total = duration * 1000
     const startedAt = performance.now()
     let elapsed = 0
     while (elapsed < total) {
-      await sleep(Math.min(MOVE_SAMPLE_MS, total - elapsed))
+      await delay(Math.min(MOVE_SAMPLE_MS, total - elapsed), undefined, { signal: moveSignal })
+      moveSignal?.throwIfAborted()
+      if (elapsed === 0) {
+        assertBelowLimit(trace.moves, LIMITS.maxMoves, 'move')
+        trace.moves.push(move)
+      }
       elapsed = Math.min(total, performance.now() - startedAt)
-      const { x, y } = easePoint(from, to, elapsed / total)
-      signal?.throwIfAborted()
-      await page.mouse.move(x, y)
+      // On cancellation, stop the original curve at the last sample sent to the browser.
+      move.progress = elapsed / total
+      pointer = elapsed === total ? to : easePoint(from, to, move.progress)
+      await page.mouse.move(pointer.x, pointer.y)
     }
-    pointer = to
   }
 
   function checkPage(locator) {
@@ -87,10 +91,10 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
       throw new TraceframeError('This locator belongs to another page. Await switchPage() before using it.', { code: 'INVALID_FLOW' })
     }
   }
-  const moveTo = async (locator, duration, name, handles) => {
+  const moveTo = async (locator, duration, name, handles, { arriveAt, signal: moveSignal = signal } = {}) => {
     checkPage(locator)
     const seconds = durationSeconds(duration ?? MOVE_SECONDS, `${name} duration`)
-    const target = await findTarget(locator, signal, handles)
+    const target = await findTarget(locator, moveSignal, handles)
     const at = secondsSince(clock)
     // A person does not chase a target that shifts under a pointer already on it.
     if (pointInsideBox(pointer, target.box)) {
@@ -99,12 +103,14 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
     }
     let point = await aimPoint(target)
     if (!insideViewport(point, viewport)) {
-      const aim = await reveal(target.element, locator, signal, handles)
+      const aim = await reveal(target.element, locator, moveSignal, handles)
       if (!aim.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
       point = aim.point
     }
-    await movePointer(point, seconds)
-    const after = await locator.boundingBox({ signal })
+    // A word cue can leave less than a full move after locating or revealing the target.
+    const travel = arriveAt === undefined ? seconds : Math.min(seconds, Math.max(MOVE_SAMPLE_MS / 1000, arriveAt - secondsSince(clock)))
+    await movePointer(point, travel, moveSignal)
+    const after = await locator.boundingBox({ signal: moveSignal })
     if (!after || !pointInsideBox(point, after)) {
       throw new TraceframeError(`${locator} moved while the pointer was arriving.`, { code: 'FLOW_TARGET_MOVED' })
     }
@@ -218,7 +224,10 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
     async wait(seconds) {
       await sleep(durationSeconds(seconds, 'wait', { allowZero: true }) * 1000)
     },
-    say: narration?.narrator({ clock, signal, click: press, captions, checkPage }) ?? (async () => {
+    say: narration?.narrator({
+      clock, signal, click: press, captions, checkPage,
+      point: withHandles((handles, locator, arriveAt, signal) => moveTo(locator, undefined, 'hover', handles, { arriveAt, signal })),
+    }) ?? (async () => {
       throw new TraceframeError('say() needs voice: export voice = true from the flow file, or pass voice: true to recordPage.', { code: 'INVALID_FLOW' })
     }),
   }
