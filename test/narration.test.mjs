@@ -59,16 +59,19 @@ test('compares the action completion with the mixed audio interval, even during 
   await say('Short.', () => {})
   // The synced click delays this line well past the end of its during action.
   await say('Short.', { click: {}, on: 'Short', duration: 0.4, during: () => delay(220) })
+  await say('Short.', { cues: [{ on: 'Short', run: () => delay(220) }] })
   // The page changed throughout, so only the overrun is reported.
   const pictures = Array.from({ length: 50 }, (_, index) => ({ at: index / 10 }))
   const { audio: { spoken } } = await narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), pictures, captions: false })
-  assert.equal(spoken.length, 3)
+  assert.equal(spoken.length, 4)
   assert.ok(spoken[0].overrun > 0.1)
   assert.ok(Math.abs(spoken[0].end + spoken[0].overrun - finished) < 0.02)
   assert.equal(spoken[1].overrun, 0)
   assert.equal(spoken[2].overrun, 0)
-  assert.equal(warn.mock.callCount(), 1)
+  assert.ok(spoken[3].overrun > 0.1)
+  assert.equal(warn.mock.callCount(), 2)
   assert.match(warn.mock.calls[0].arguments[0], /during action for narration line 1/)
+  assert.match(warn.mock.calls[1].arguments[0], /A cue for narration line 4/)
 })
 
 test('presses as the clicked word is said', async () => {
@@ -79,6 +82,63 @@ test('presses as the clicked word is said', async () => {
   assert.equal(clicks[0].target, 'Save button')
   assert.ok(Math.abs(line.start + 1.35 - clicks[0].at) < 1e-9)
   assert.ok(line.start - calledAt >= -EARLY && line.start - calledAt < LATE)
+})
+
+test('starts callbacks at successive spoken words even during a slow first callback', async () => {
+  const text = 'Go now, go now.'
+  const { narration, clock, say } = setup({ clips: { [text]: clip(0.05, 0.25, 0.2, 0.3) }, latency: 0.25 })
+  const times = []
+  const done = Promise.withResolvers()
+  await say(text, { captionText: 'Twice', cues: [
+    { on: 'GO NOW', run: () => { times.push(secondsSince(clock)); return done.promise } },
+    { on: 'go', run: () => { times.push(secondsSince(clock)); done.resolve() } },
+  ] })
+  const [line] = narration.lines
+  assert.ok(line.start >= 0.2 - EARLY)
+  assert.equal(times.length, 2)
+  for (const [i, offset] of [0.05, 0.5].entries()) {
+    assert.ok(Math.abs(times[i] - line.start - offset) < LATE, `cue ${i} at ${times[i] - line.start}`)
+  }
+})
+
+test('rejects invalid or out-of-order cues before starting speech or callbacks', async () => {
+  const say = createNarration({ rate: RATE, speak: () => assert.fail('synthesized') }).narrator({ clock: Date.now() })
+  const cue = { on: 'Save', run: () => assert.fail('ran') }
+  for (const cues of [null, [], {}, [null], [{ on: 'Save' }], [{ ...cue, run: true }], [{ ...cue, on: ' ' }],
+    [cue, cue], [cue, { ...cue, on: 'Open' }], [{ ...cue, on: 'Apply' }], [{ ...cue, hover: 'selector' }]]) {
+    await assert.rejects(say(LINE, { cues, captionText: 'Apply' }), { code: 'INVALID_FLOW' })
+  }
+  await assert.rejects(say(LINE, { cues: [cue], click: {}, on: 'Open' }), { code: 'INVALID_FLOW' })
+  await assert.rejects(say(LINE, { cues: [cue], during() {} }), { code: 'INVALID_FLOW' })
+})
+
+test('cancelling a cued line prevents later moves and callbacks', async () => {
+  const controller = new AbortController()
+  const { narration, clock } = setup({ clips: { [LINE]: clip(0, 0.3) } })
+  const events = []
+  const say = narration.narrator({ clock, signal: controller.signal, point: () => events.push('hover') })
+  await assert.rejects(say(LINE, { cues: [
+    { on: 'Open', run: () => controller.abort() },
+    { on: 'settings', hover: { boundingBox() {} }, run: () => events.push('run') },
+    { on: 'Save', hover: { boundingBox() {} }, run: () => events.push('run') },
+  ] }), { name: 'AbortError' })
+  await delay(350)
+  // The first approach can begin before "Open", but the second must never start.
+  assert.ok(events.length <= 1 && !events.includes('run'))
+  assert.equal(narration.lines.length, 0)
+})
+
+test('a cue failure cancels later cues and a caught failure leaves the next line usable', async () => {
+  const { narration, say } = setup({ clips: { [LINE]: clip(0, 0.24), 'Next.': clip(0, 0.08) } })
+  const failure = new Error('animation failed')
+  let fired = false
+  await assert.rejects(say(LINE, { cues: [
+    { on: 'Open', run: async () => { throw failure } },
+    { on: 'Save', run: () => { fired = true } },
+  ] }), error => error === failure)
+  await say('Next.')
+  assert.equal(fired, false)
+  assert.deepEqual(narration.lines.map(line => line.text), ['Next.'])
 })
 
 test('sets off for a clicked word by the text guess while the audio is not ready yet', async () => {
@@ -278,6 +338,17 @@ test('flags a line whose action left the page unchanged, from its first press un
   const { audio: { spoken } } = await narration.finish({ directory, trace, pictures, captions: false })
   assert.deepEqual(spoken.map(line => line.pageUnchanged), [true, undefined, undefined, true, undefined, undefined, undefined, true])
   assert.deepEqual(warn.mock.calls.map(call => call.arguments[0].match(/line (\d+) ran an action, but the page did not change/)?.[1]), ['1', '4', '8'])
+})
+
+test('a page change before the first cue cannot hide a missing animation', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-unchanged-cue-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  t.mock.method(console, 'error', () => {})
+  const { narration, say } = setup({ clips: { 'Now.': clip(0.2, 0.15) } })
+  await say('Now.', { cues: [{ on: 'Now', run() {} }] })
+  const pictures = [{ at: 0 }, { at: narration.lines[0].start + 0.1 }]
+  const { audio: { spoken } } = await narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), pictures, captions: false })
+  assert.equal(spoken[0].pageUnchanged, true)
 })
 
 test("the first frame is never a change, even when the take's clock runs ahead of Node's", async (t) => {

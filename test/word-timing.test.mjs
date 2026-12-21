@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { guessFromText, wordIndex, wordStart } from '../src/word-timing.mjs'
+import { createWordMatcher, guessFromText, wordIndex, wordStart } from '../src/word-timing.mjs'
 import { noise } from './helpers.mjs'
 
 const RATE = 8000
@@ -16,8 +16,21 @@ test('finds a word in a line regardless of case and punctuation', () => {
   assert.equal(wordIndex('Go to settings, choose Billing, and update the card.', 'Billing'), 4)
   assert.equal(wordIndex('Click the Next.js tab.', 'Next.js'), 2)
   assert.equal(wordIndex('Open the billing page now.', 'billing page'), 2)
+  assert.equal(wordIndex('Press - or + to zoom.', '+'), 3)
+  assert.equal(wordIndex('To zoom in, press +.', '+'), 4)
+  assert.equal(wordIndex('Press “+” to zoom.', '+'), 1)
+  assert.equal(wordIndex('Press -, then Save.', '+'), -1)
+  assert.equal(wordIndex('Then click “?” for help.', '?'), 2)
+  assert.equal(wordIndex('Choose = or != now.', '!='), 3)
   assert.equal(wordIndex(line, 'Cancel'), -1)
   assert.equal(wordIndex(line, ''), -1)
+})
+
+test('a later cue starts searching after the whole previous phrase', () => {
+  const next = createWordMatcher('Open the billing page, then the page header.')
+  assert.equal(next('billing page'), 2)
+  assert.equal(next('page'), 6)
+  assert.equal(next('page'), -1)
 })
 
 test('guesses later words later from the text alone', () => {

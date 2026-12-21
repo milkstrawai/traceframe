@@ -20,10 +20,20 @@ const TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 
 
 // The index of `word` (one word or several) among the words of `text`, or -1.
 export function wordIndex(text, word) {
+  return createWordMatcher(text)(word)
+}
+
+// Match cues in order, resuming after the entire previous phrase.
+export function createWordMatcher(text) {
   const list = words(text).map(({ core }) => core.toLowerCase())
-  const wanted = words(word).map(({ core }) => core.toLowerCase())
-  if (!wanted.length) return -1
-  return list.findIndex((_, index) => wanted.every((part, offset) => list[index + offset] === part))
+  let from = 0
+  return word => {
+    const wanted = words(word).map(({ core }) => core.toLowerCase())
+    if (!wanted.length) return -1
+    const index = list.findIndex((_, i) => i >= from && wanted.every((part, offset) => list[i + offset] === part))
+    if (index >= 0) from = index + wanted.length
+    return index
+  }
 }
 
 // Seconds from the start of the spoken line to word `index`, before the audio exists.
@@ -33,11 +43,16 @@ export function guessFromText(text, index) {
 
 // Seconds from the start of `audio` to where word `index` of `text` starts.
 export function wordStart(text, index, audio, rate) {
+  return wordStarts(text, audio, rate)[index]
+}
+
+// Scan the clip once, even when several words have cues.
+export function wordStarts(text, audio, rate) {
   const levels = decibels(audio, rate)
   const loudest = Math.max(...levels)
   const first = levels.findIndex((level) => level > loudest + QUIET_DB)
   const last = levels.findLastIndex((level) => level > loudest + QUIET_DB)
-  const start = first / 100
+  const start = Math.max(0, first) / 100
   const end = (last + 1) / 100
   const list = words(text)
   const { cost, gapAfter, at, total } = layout(list)
@@ -59,17 +74,16 @@ export function wordStart(text, index, audio, rate) {
     next = best + 1
   }
 
-  // Spread the weights over the stretch between the pauses on either side of the word.
-  let from = { weight: 0, seconds: start }
-  let to = { weight: total, seconds: end }
-  for (const anchor of anchors) {
-    if (anchor.word < index) from = { weight: at[anchor.word + 1], seconds: anchor.end }
-    else {
-      to = { weight: at[anchor.word] + cost[anchor.word], seconds: anchor.start }
-      break
-    }
-  }
-  return from.seconds + ((to.seconds - from.seconds) * (at[index] - from.weight)) / (to.weight - from.weight)
+  // Spread each run of words between its two surrounding pauses.
+  let segment = 0
+  return at.map((weight, index) => {
+    if (anchors[segment]?.word < index) segment++
+    const left = anchors[segment - 1], right = anchors[segment]
+    const from = left ? at[left.word + 1] : 0
+    const to = right ? at[right.word] + cost[right.word] : total
+    const seconds = left?.end ?? start
+    return seconds + ((right?.start ?? end) - seconds) * (weight - from) / (to - from)
+  })
 }
 
 // Each word as it is said: its letters and syllables, with numbers and short capitalized abbreviations spelled out,
@@ -84,7 +98,8 @@ function words(text) {
     const parts = said.split(/[\s./-]+/).filter(Boolean)
     const after = token.slice(token.indexOf(core) + core.length)
     return {
-      core,
+      // Strip wrappers from a symbol label, keeping the label itself (e.g. “?” or !=).
+      core: core || token.replace(/^[“‘"'(]*(.+?)[”’"'),.:;!?]*$/u, '$1'),
       syllables: parts.reduce((sum, part) => sum + syllables(part), 0) || 1,
       letters: parts.join('').replace(/[^a-z]/gi, '').length || 1,
       stop: /[.!?]/.test(after) ? 'stop' : /[,;:]|[—–-]$/.test(after) ? 'comma' : undefined,

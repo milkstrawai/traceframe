@@ -125,7 +125,7 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
     const end = index + 1 < moves.length ? number(moves[index + 1].at) : undefined
     // Each window excludes its end, so the frame where one move hands over to the next does not draw the cursor twice.
     const enable = end === undefined ? `gte(t,${start})` : `gte(t,${start})*lt(t,${end})`
-    const eased = easeOutCubicExpression(`clip((t-${start})/${number(move.duration)},0,1)`)
+    const eased = easeOutCubicExpression(`clip((t-${start})/${number(move.duration)},0,${number(move.progress ?? 1)})`)
     const x = `${coordinate(move.from.x, CURSOR_HOTSPOT.x)}+${number((move.to.x - move.from.x) * scale)}*${eased}`
     const y = `${coordinate(move.from.y, CURSOR_HOTSPOT.y)}+${number((move.to.y - move.from.y) * scale)}*${eased}`
     filters.push(`[cursorVideo${index}][cursor${index + 1}]overlay=x='${evenExpression(x)}':y='${evenExpression(y)}':${overlay}:enable='${enable}'[cursorVideo${index + 1}]`)

@@ -2,24 +2,81 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
+import { easePoint } from '../src/easing.mjs'
 import { createFlowApi, createTrace } from '../src/flow.mjs'
+import { createNarration } from '../src/narration.mjs'
+import { noise } from './helpers.mjs'
 
 let browser
 before(async () => { browser = await chromium.launch() })
 after(() => browser.close())
 
-async function withPage(html, run) {
+async function withPage(html, run, narration) {
   const page = await browser.newPage({ viewport: { width: 800, height: 600 } })
   try {
     await page.setContent(html)
     await page.mouse.move(20, 20)
     const trace = createTrace({ x: 20, y: 20 })
-    const api = createFlowApi({ page, trace, clock: Date.now(), viewport: { width: 800, height: 600 } })
+    const api = createFlowApi({ page, trace, clock: Date.now(), viewport: { width: 800, height: 600 }, narration })
     await run({ page, trace, api })
   } finally {
     await page.close()
   }
 }
+
+test('one spoken list points to three columns without clicking and can animate on the same words', async () => {
+  const rate = 8000
+  const narration = createNarration({ rate, speak: async () => noise(rate, 0.03, 0.18, 0.18, 0.15, 0.17, 0.24) })
+  const table = '<table style="width:100%;margin-top:100px"><tr><th>A</th><th>B</th><th>C</th></tr></table>'
+  await withPage(table, async ({ page, trace, api }) => {
+    const headers = page.getByRole('columnheader')
+    const cues = ['A', 'B', 'C'].map((on, i) => ({
+      on, hover: headers.nth(i), run: () => headers.nth(i).evaluate(el => el.classList.add('revealed')),
+    }))
+    await api.say('A, B, C.', { cues })
+    assert.deepEqual(await page.locator('.revealed').allTextContents(), ['A', 'B', 'C'])
+    assert.equal(await page.locator('th:hover').textContent(), 'C')
+    assert.equal(trace.clicks.length, 0)
+    assert.equal(trace.moves.length, 3)
+    const [line] = narration.lines
+    for (const [i, offset] of [0.03, 0.39, 0.71].entries()) {
+      const move = trace.moves[i]
+      const box = await headers.nth(i).boundingBox()
+      assert.ok(Math.abs(move.to.x - (box.x + box.width / 2)) < 1)
+      assert.ok(Math.abs(move.at + move.duration - line.start - offset) < 0.2, `column ${i} missed its word`)
+      if (i) assert.ok(move.at >= trace.moves[i - 1].at + trace.moves[i - 1].duration - 0.002)
+    }
+  }, narration)
+})
+
+test('a transition on a hover cue can remove the target after arrival', async () => {
+  const narration = createNarration({ rate: 8000, speak: async () => noise(8000, 0, 0.2) })
+  await withPage('<button style="margin:200px">Next</button>', async ({ page, api }) => {
+    page.setDefaultTimeout(1500)
+    const button = page.getByRole('button')
+    await api.say('Next.', { cues: [{ on: 'Next', hover: button, run: () => button.evaluate(el => el.remove()) }] })
+    assert.equal(await button.count(), 0)
+  }, narration)
+})
+
+test('a failed cue stops a travelling pointer before a recovery click', { timeout: 10_000 }, async () => {
+  const narration = createNarration({ rate: 8000, speak: async () => noise(8000, 0, 0.2, 0.3, 0.3) })
+  const html = `<button style="width:100px;height:60px">Recover</button>
+    <button style="margin-left:450px;width:150px;height:60px">Next</button>
+    <script>document.onclick = e => document.title = e.target.textContent</script>`
+  await withPage(html, async ({ page, trace, api }) => {
+    const moving = page.evaluate(() => new Promise(resolve => document.addEventListener('mousemove', () => resolve(), { once: true })))
+    await assert.rejects(api.say('First, next.', { cues: [
+      { on: 'First', run: async () => { await moving; throw new Error('transition failed') } },
+      { on: 'next', hover: page.getByText('Next') },
+    ] }), /transition failed/)
+    await api.click(page.getByText('Recover'))
+    assert.equal(await page.title(), 'Recover')
+    const [interrupted, recovery] = trace.moves
+    assert.ok(interrupted.progress > 0 && interrupted.progress < 1)
+    assert.deepEqual(recovery.from, easePoint(interrupted.from, interrupted.to, interrupted.progress))
+  }, narration)
+})
 
 for (const action of ['hover', 'click', 'scroll']) {
   test(`${action} releases replaced targets and temporary iframe handles`, { timeout: 30_000 }, async () => {
