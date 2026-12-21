@@ -1,8 +1,6 @@
 <p align="center">
-  <img src="docs/traceframe.svg" width="48" height="48" alt="Traceframe logo">
+  <img src="docs/traceframe.svg" width="224" height="62" alt="Traceframe by MilkStraw AI">
 </p>
-
-<h1 align="center">Traceframe</h1>
 
 <p align="center">
   <strong>Your coding agent records narrated walkthroughs of your web app.</strong><br>
@@ -17,35 +15,59 @@
 
 ## Try it with your coding agent
 
-Open your app’s repository in your coding agent and paste one of these prompts.
-
-**Review a branch or pull request**
+Open your app’s repository in your coding agent and paste this prompt.
 
 ```text
-Use Traceframe (https://github.com/milkstrawai/traceframe) to record one narrated MP4
-with a chapter for each new or changed user flow in this branch or PR.
+Use Traceframe (https://github.com/milkstrawai/traceframe) to record one
+narrated MP4 with a chapter for each new or changed user flow in this
+branch or PR.
 ```
-
-**Explain a feature**
-
-```text
-Use Traceframe (https://github.com/milkstrawai/traceframe) to record a narrated
-walkthrough showing a new teammate how to create and share a report.
-Check the video and give me its local path.
-```
-
-Recording and narration run locally. For separate clips, ask for one video per flow.
-
-### More prompts
-
-- **Feature demo** — “Use Traceframe (https://github.com/milkstrawai/traceframe) to record a demo of team invites for the release notes.”
-- **Before and after** — “Use Traceframe (https://github.com/milkstrawai/traceframe) to reproduce issue #123 on main, then repeat the steps on this branch.”
 
 ## 44-second demo
 
-This walkthrough shows how to create a report, compare teams, and share the results. [See how it was recorded](https://github.com/milkstrawai/traceframe/tree/main/examples/sample-video)
-
 https://github.com/user-attachments/assets/c9799dc4-f667-4f71-a7bf-49c76d9c0daf
+
+[See how it was recorded](https://github.com/milkstrawai/traceframe/tree/main/examples/sample-video)
+
+## More prompts
+
+<details>
+<summary><strong>Explain a feature</strong></summary>
+
+```text
+Use Traceframe (https://github.com/milkstrawai/traceframe) to record a
+narrated walkthrough for a new teammate. Pick a common task in this app
+and show how to complete it, from the first click to the final result.
+Check the video and give me its local path.
+```
+
+</details>
+
+<details>
+<summary><strong>Demo a change for the release notes</strong></summary>
+
+```text
+Use Traceframe (https://github.com/milkstrawai/traceframe) to record a
+short narrated demo for the upcoming release. Review the changes since the
+last release, pick the one that matters most to users, and show what they
+can do now.
+```
+
+</details>
+
+<details>
+<summary><strong>Before and after</strong></summary>
+
+```text
+Use Traceframe (https://github.com/milkstrawai/traceframe) to show how
+this branch or PR changes a user flow. Record the same task on the base
+branch and this branch with the same demo data. Make one narrated MP4 with
+Before and After chapters.
+```
+
+</details>
+
+Recording and narration run locally. For separate clips, ask for one video per flow.
 
 ---
 
