@@ -6,38 +6,51 @@ import { chromium } from 'playwright'
 const root = new URL('../', import.meta.url)
 const read = path => readFile(new URL(path, root), 'utf8')
 
-test('the README wordmark stays legible when the page and system themes disagree', async t => {
+test('the transparent README logo stays legible on light and dark pages in either system theme', async t => {
   const header = (await read('README.md')).split('</p>')[0] + '</p>'
   const { files } = JSON.parse(await read('package.json'))
   const browser = await chromium.launch()
   t.after(() => browser.close())
-  // GitHub's script may never override the image the browser initially selects.
+  // Some hosts leave the image on the system theme even when the page uses the opposite one.
   const page = await browser.newPage({ javaScriptEnabled: false })
   await page.route('**/*', async route => {
     const file = new URL(route.request().url()).pathname.slice(1)
     if (!files.includes(file)) return route.abort()
     await route.fulfill({ contentType: 'image/svg+xml', body: await read(file) })
   })
-  for (const [system, theme, background] of [['dark', 'light', 'white'], ['light', 'dark', '#0d1117']]) {
+  for (const system of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: system })
-    await page.setContent(`<base href="https://readme.test/"><style>html { color-scheme: ${theme}; background: ${background} }</style>${header}`)
+    await page.setContent(`<base href="https://readme.test/">${header}`)
     const logo = page.locator('img')
     await logo.evaluate(img => img.decode())
-    const png = await logo.screenshot()
-    const brightnessRange = await page.evaluate(async base64 => {
+    const png = await logo.screenshot({ omitBackground: true })
+    const { alpha, samples } = await page.evaluate(async base64 => {
       const image = new Image()
       image.src = 'data:image/png;base64,' + base64
       await image.decode()
       const ctx = document.createElement('canvas').getContext('2d')
       ctx.filter = 'grayscale(1)'
       ctx.drawImage(image, 0, 0, 256, 72)
-      // Compare the darkest and lightest tenths of the wordmark, excluding the icon and credit.
-      const { data } = ctx.getImageData(84, 21, 138, 16)
-      const shades = data.filter((_, i) => i % 4 === 0).sort()
-      const tenth = Math.floor(shades.length / 10)
-      return shades.at(-tenth) - shades[tenth]
+      const alpha = ctx.getImageData(8, 36, 1, 1).data[3]
+      // Compare the darkest and lightest tenths of each text region, excluding the orange icon.
+      function range(x, y, width, height) {
+        const { data } = ctx.getImageData(x, y, width, height)
+        const shades = data.filter((_, i) => i % 4 === 0).sort()
+        const tenth = Math.floor(shades.length / 10)
+        return shades.at(-tenth) - shades[tenth]
+      }
+      const samples = ['white', '#0d1117', '#202830', '#1a1a1a'].map(background => {
+        ctx.fillStyle = background
+        ctx.fillRect(0, 0, 256, 72)
+        ctx.drawImage(image, 0, 0, 256, 72)
+        return { background, wordmark: range(84, 21, 138, 16), credit: range(164, 50, 76, 14) }
+      })
+      return { alpha, samples }
     }, png.toString('base64'))
-    assert.ok(brightnessRange > 150, `Low wordmark contrast on a ${theme} page with a ${system} system theme`)
+    assert.equal(alpha, 0, `Opaque logo background in ${system} mode`)
+    for (const { background, wordmark, credit } of samples) {
+      assert.ok(wordmark > 150 && credit > 130, `Low logo contrast on ${background} with a ${system} system theme`)
+    }
   }
 })
 
