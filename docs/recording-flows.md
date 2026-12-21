@@ -95,6 +95,24 @@ For a rehearsal, add `--preset draft` and use separate draft filenames. If your 
 
 If the user requests separate clips, run `record` once per flow, one at a time. Give each MP4 and its summary a unique name.
 
+### Automatic zoom
+
+Add `--auto-zoom` to `record` to let Traceframe choose which clicks to show up close. A take can stay wide throughout. In JavaScript, pass `autoZoom: true` to `record()` or `recordPage()`. In a scene manifest, put `"autoZoom": true` in `defaults` or one scene’s `record` settings. Importing an existing MP4 as a take keeps its original framing.
+
+Traceframe starts moving 0.75 seconds before a [helper click](flow-api.md#pointer), including one timed to a spoken word. It covers most of the distance by the press, then slows to a stop as the result appears. It usually starts pulling back one second after the last press. Typing does not extend the hold. When a click changes most of the page, the camera can pull back sooner to show the result. Leave at least two seconds after the last click to finish wide. With less time, the take can end on the close-up.
+
+A small control can get a close-up of up to 1.8×. The camera makes room for the response, the control’s table row, list item or associated label, and nearby blocks of text. For example, clicking a message in a split inbox can leave the view wide so the message itself stays visible.
+
+Nearby clicks share a steady shot when the controls and their results fit together. If the action moves across the screen, the camera can pan to the next control. For example, it can follow a click on Export into the settings dialog. In a tall menu, the camera prioritizes the rows you visit, so the ends of the list may be out of view.
+
+Give the pointer time to travel. A fast jump between distant controls can keep the view wide. With a longer pause, Traceframe can pull back and start a separate close-up, leaving at least 0.6 seconds at full size in between. After a pause, even a dialog’s Close button can get its own close-up. Check what stays in frame as the dialog disappears.
+
+The camera stays wide for hovers alone, clicks too early to ease in, and shots that overlap a scroll or page switch. An animation elsewhere on the page can also keep the view wide. Traceframe estimates which details belong together from the page layout. Use a caption’s [`avoid` locator](flow-api.md#captions) for detail it might miss, and check that delayed messages stay visible. Leave zoom off for an overview or to minimize motion.
+
+For scene cuts, check `zooms` in the [take summary](cli-and-api.md#the-recording-summary). For takes recorded by `scenes`, look for `summary.json` beside the `take.mp4` listed in `chapters[].take`. Place both ends of a cut outside those intervals so the framing matches across the cut.
+
+Zoom uses FFmpeg’s `perspective` filter to enlarge the captured pixels. It can [increase export time and file size](performance.md#settings) substantially, especially on otherwise static pages. The browser viewport, caption size, audio and timing stay the same.
+
 ## Record several scenes
 
 Use `scenes` at the default preset to combine several flows into one MP4 with a chapter per flow. If a step needs debugging, [try that flow alone](#record-one-flow) with `--preset draft`.

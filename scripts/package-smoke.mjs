@@ -72,7 +72,7 @@ try {
   // Voice stops before recording until phonon-tts is installed beside Traceframe, and then narrates. Recording from
   // elsewhere, only Traceframe's own location can find it.
   const narrate = () => run(process.execPath, [bin,
-    'record', '--preset', 'draft', '--url', pathToFileURL(join(examples, 'recipes.html')).href,
+    'record', '--preset', 'draft', '--auto-zoom', '--url', pathToFileURL(join(examples, 'recipes.html')).href,
     '--flow', join(examples, 'narrated-flow.mjs'), '--out', join(directory, 'narrated.mp4'),
   ], { cwd: elsewhere })
   await assert.rejects(narrate(), ({ stderr }) => stderr.includes('[VOICE_RUNTIME_MISSING]') && stderr.includes(`npx -p traceframe -p phonon-tts@${devDependencies['phonon-tts']} traceframe record`))
@@ -80,6 +80,7 @@ try {
   const narratedSummary = JSON.parse((await narrate()).stdout)
   assert.equal(narratedSummary.lineCount, 3)
   assert.equal(narratedSummary.clickCount, 1)
+  assert.ok(Array.isArray(narratedSummary.zooms))
   const [intro, send, reply] = narratedSummary.lines
   const visible = narratedSummary.marks.find(mark => mark.name === 'reply visible')
   assert.ok(intro.end <= send.start && send.end <= reply.start)

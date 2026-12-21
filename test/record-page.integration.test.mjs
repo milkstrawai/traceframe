@@ -50,6 +50,7 @@ for (const scale of [1, 2]) {
         await wait(0.1)
       } })
       assert.equal(result.clickCount, 1)
+      assert.equal(result.zooms, undefined)
       assert.equal(result.width, viewport.width * scale)
       assert.equal(result.height, viewport.height * scale)
       assert.equal(result.graphics.hardwareAccelerated, false)
@@ -66,6 +67,22 @@ for (const scale of [1, 2]) {
     }, { scale })
   })
 }
+
+test('a helper click can zoom during export without changing the caller page', async () => {
+  await withPage(async ({ page, options }) => {
+    const result = await recordPage({ ...options, autoZoom: true, flow: async ({ click, wait }) => {
+      await wait(0.75)
+      await click(page.getByRole('button'))
+    } })
+    assert.equal(result.zooms.length, 1)
+    const [{ start, end }] = result.zooms
+    assert.ok(start >= 0 && start < end)
+    assert.equal(end, result.duration)
+    assert.equal(await page.getByRole('button').textContent(), 'Saved')
+    assert.deepEqual(page.viewportSize(), viewport)
+    await checkVideo(result.output, viewport.width, viewport.height)
+  })
+})
 
 test('later activity on the caller page leaves the finished take’s marks intact', async () => {
   await withPage(async ({ page, options }) => {

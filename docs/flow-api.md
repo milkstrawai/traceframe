@@ -35,7 +35,7 @@ Options objects are optional. Use locators from the active page after `switchPag
 
 ### Pointer
 
-Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse.move()`, and `locator.dragTo()` bypass the pointer overlay. Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
+Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse.move()`, and `locator.dragTo()` bypass the pointer overlay and [automatic zoom](recording-flows.md#automatic-zoom). Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
 
 - Moving takes 0.5 seconds by default. `hover` and `click` skip the move when the pointer is already inside the target’s box.
 - `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
@@ -97,6 +97,8 @@ A fixed position wins. Otherwise Traceframe prefers the bottom unless the top co
 2. Changes during the caption, such as a menu appearing or disappearing.
 3. Changes in the preceding three seconds, such as a toast.
 4. The pointer’s target or the moving pointer.
+
+With [automatic zoom](recording-flows.md#automatic-zoom) and automatic caption placement, the camera also tries to keep the `avoid` locator in frame. For example, when a button updates a total in a different part of the page, pass the total to keep both visible.
 
 Small changes such as a blinking caret and similar changes at both edges rarely affect placement. Long text shrinks to fit. Split the caption if it still exceeds the viewport (`INVALID_FLOW`).
 

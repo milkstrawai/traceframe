@@ -24,6 +24,7 @@ Start with a short representative take at the intended [preset](cli-and-api.md#p
 | --- | --- | --- |
 | `--scale` | 2 for standard | Scale 1 captures a quarter as many pixels. It usually helps most on slower machines if a smaller video is acceptable. |
 | `--fps` | 60 for standard | 30 shortens export but leaves Chromium’s capture workload unchanged. A 60 FPS export can preserve more distinct pictures even when capture falls short of 60. |
+| [`--auto-zoom`](recording-flows.md#automatic-zoom) | Off | Zooming resamples frames during export and can increase both export time and file size. For small text, start with scale 2. |
 | `--capture-quality` | 85 | JPEG quality before export. Try 95 for fine detail or 75 for smaller temporary files. Watch for changes in playback speed and text clarity. |
 | `--crf` | 16 | Lower values preserve more detail and usually make the MP4 larger. |
 | `--encoder-preset` | `veryfast` | Slower x264 presets spend more CPU time on compression. |
@@ -35,6 +36,7 @@ These measurements describe specific machines and workloads. Use them to choose 
 
 - **Scale.** On a 2017 four-core laptop with GPU rendering, a fullscreen 4K60 video yielded about 60 distinct pictures per second at scale 1 and 24–30 at scale 2.
 - **JPEG quality.** At 3024×1964 with software rendering, 85 produced frames about a third smaller than 95, with slightly lower CPU use and no visible difference in the MP4. The capture rate stayed similar. On CPU-limited machines with GPU rendering, higher settings captured fewer pictures and lower settings sometimes stalled video playback.
+- **Automatic zoom.** In one Linux test, exporting the same 22-second, mostly static recording at 2560×1600 and 60 FPS took 10 seconds with a fixed view and 33 seconds with two close-ups. The MP4 grew from 2.1 to 5.9 MiB.
 - **Export.** At 2560×1600 and 3024×1964, CRF 16 with `veryfast` cut export time by 25–38% compared with CRF 18 and `fast`. File size and image quality were similar.
 
 ## Capture diagnostics

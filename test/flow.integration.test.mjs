@@ -24,6 +24,31 @@ async function withPage(html, run, narration) {
   }
 }
 
+test('zoom measures the row before a click removes it and maps a form label into page coordinates', async () => {
+  await withPage(`
+    <table style="width:600px"><tr><td>Invoice</td>
+      <td><button onclick="this.closest('tr').remove()">Delete</button></td></tr></table>
+    <iframe style="margin-left:120px;width:420px;height:160px"></iframe>
+  `, async ({ page, trace, api }) => {
+    const zoom = createFlowApi({ page, trace, clock: Date.now(), viewport: page.viewportSize(), autoZoom: true })
+    const row = await page.getByRole('row').boundingBox()
+    const quick = { duration: 0.05, dwell: 0 }
+    await zoom.click(page.getByRole('button'), quick)
+    assert.equal(await page.getByRole('row').count(), 0)
+    assert.deepEqual(trace.clicks[0].context, row)
+
+    const frame = page.frames().find(frame => frame.parentFrame())
+    await frame.setContent('<label for="email">Email</label><input id="email" style="margin-left:100px">')
+    await zoom.click(frame.getByRole('textbox'), quick)
+    assert.deepEqual(trace.clicks[1].context, await frame.locator('label').boundingBox())
+    await api.click(frame.getByRole('textbox'), quick)
+    assert.equal(trace.clicks[2].context, undefined)
+    await frame.locator('label').evaluate(label => { label.style.cssText = 'position:absolute;left:-9999px' })
+    await zoom.click(frame.getByRole('textbox'), quick)
+    assert.equal(trace.clicks[3].context, undefined)
+  })
+})
+
 test('one spoken list points to three columns without clicking and can animate on the same words', async () => {
   const rate = 8000
   const narration = createNarration({ rate, speak: async () => noise(rate, 0.03, 0.18, 0.18, 0.15, 0.17, 0.24) })
@@ -276,6 +301,8 @@ test('scrolls hidden targets into view in a panel, below the fold, and in an ifr
     for (const target of targets) await api.click(target, { duration: 0.01, dwell: 0 })
 
     for (const target of targets) assert.equal(await target.textContent(), 'Clicked')
+    assert.equal(trace.transitions.length, 3)
+    trace.transitions.forEach(({ start, end }, i) => assert.ok(start <= end && end <= trace.clicks[i].at))
     assert.equal(trace.clicks.length, 3)
   })
 })
@@ -513,6 +540,7 @@ test('scrolls results into view without moving the pointer', { timeout: 30_000 }
       await api.scroll(result)
       assert.equal(await shown(result), 1)
     }
+    assert.equal(trace.transitions.length, 3)
     assert.equal(trace.moves.length, 0)
   })
 })

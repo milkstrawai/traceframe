@@ -248,6 +248,8 @@ test('lays the lines out on one track and places each caption', async () => {
 
     assert.deepEqual(drawn, { texts: ['One.', '2', 'Three.'], viewport, scale: 2, paths: captions.map((caption) => caption.path) })
     assert.deepEqual(captions.map(({ x, y }) => ({ x, y })), [{ x: 752, y: 1382 }, { x: 952, y: 1382 }, { x: 952, y: 16 }])
+    // The camera needs the final top position with 12 CSS pixels of clearance, even at scale 2.
+    assert.deepEqual(captions[2].box, { x: 488, y: 20, width: 304, height: 77 })
     assert.ok(captions.every(({ start, end }) => Math.abs(end - start - 0.5) < 1e-9))
     // The track says when each line is spoken, for turning other audio down under it.
     assert.deepEqual(audio.spoken.map(({ start, end }) => ({ start, end })), captions.map(({ start, end }) => ({ start, end })))

@@ -241,3 +241,82 @@ test('full-range Chrome JPEGs retain gray levels and match limited-range input u
     assert.ok(error / samples < 2, `overlay mean RGB error ${error / samples}`)
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
+
+test('a zoom leaves unrelated captions under the cursor and pulse', () => {
+  const point = { x: 100, y: 100 }
+  const trace = { initialPointer: point, moves: [], clicks: [{ at: 1, point }, { at: 5, point }] }
+  const captions = [{ start: 0, end: 2, x: 10, y: 10 }, { start: 4, end: 6, x: 20, y: 20 }]
+  const zooms = [{ x: 0, y: 0, fraction: 0.7, start: 0.25, settle: 0.9, leave: 2.25, end: 3 }]
+  const { script } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 30, captions, zooms, overlayEofAction: 'pass' })
+  assert.match(script, /\[caption1\]overlay=.*\[click1\]overlay=.*\[cursor0\]overlay=.*perspective=.*\[fixed0\]overlay=/)
+})
+
+test('zoom enlarges the page at the click, holds, then restores it without moving the caption', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-zoom-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const width = 320, height = 180, fps = 30
+  const rawPath = join(directory, 'capture.mkv'), image = join(directory, 'caption.png'), output = join(directory, 'zoom.mp4')
+  // The stripe starts at x=160. A crop of the rightmost 75% moves it to x=107.
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=white:s=320x180,drawbox=160:0:12:180:black:fill', '-frames:v', '12', '-c:v', 'mjpeg', rawPath])
+  // A translucent caption reveals a missing or doubled layer at either end of the zoom.
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black@0.5:s=40x20,format=rgba', '-frames:v', '1', image])
+  const point = { x: 220, y: 90 }
+  const next = { x: 24, y: 14 }
+  await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg({ autoZoom: true }),
+    trace: { initialPointer: point, moves: [{ at: 0.82, duration: 0.08, from: point, to: next }],
+      clicks: [{ at: 0.6, point }, { at: 0.95, point: next }], end: 1.2 },
+    config: { video: { width, height, fps }, scale: 1, postRoll: 0, output },
+    captions: [{ path: image, start: 0.07, end: 0.42, x: 12, y: 10 },
+      { path: image, start: 0.58, end: 1.2, x: 12, y: 10 }],
+    zooms: [{ x: 0.25, y: 0, fraction: 0.75, start: 0.1, settle: 0.5, leave: 0.7, end: 0.9 }],
+  })
+  const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer', maxBuffer: Infinity })
+  assert.equal(stdout.length, 36 * width * height)
+  const row = (frame, y) => stdout.subarray((frame * height + y) * width, (frame * height + y + 1) * width)
+  // Cover most of the distance early, then glide to a stop on both ramps.
+  const positions = [[0, 160], [3, 160], [6, 129], [9, 112], [12, 108], [15, 107],
+    [18, 107], [21, 107], [24, 155], [27, 160], [31, 160]]
+  for (const [frame, stripe] of positions) {
+    assert.ok(Math.abs(row(frame, 50).findIndex(value => value < 100) - stripe) <= 1, `stripe on frame ${frame}`)
+  }
+  for (let frame = 3; frame < 36; frame++) {
+    const caption = row(frame, 20)
+    if (frame >= 13 && frame < 18) {
+      assert.ok(caption[44] > 235, `gap between captions on frame ${frame}`)
+      continue
+    }
+    assert.equal(caption.findIndex(value => value < 180), 12, `caption on frame ${frame}`)
+    assert.ok(Math.abs(caption[44] - 128) < 20, `one caption layer on frame ${frame}`)
+  }
+  // The cursor's white outline returns above the caption on the first wide frame.
+  for (const frame of [27, 31]) assert.ok(Math.max(...row(frame, 20).subarray(16, 40)) > 185)
+})
+
+test('a pan moves continuously between crops and keeps the caption fixed', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-pan-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const rawPath = join(directory, 'capture.mkv'), image = join(directory, 'label.png'), output = join(directory, 'pan.mp4')
+  const width = 320, height = 180, fps = 30
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=white:s=320x180,drawbox=160:0:12:180:black:fill',
+    '-frames:v', '50', '-c:v', 'mjpeg', rawPath])
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=black:s=40x20', '-frames:v', '1', image])
+  await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg({ autoZoom: true }),
+    trace: { initialPointer: { x: 40, y: 120 }, moves: [], clicks: [], end: 1.8 },
+    config: { video: { width, height, fps }, scale: 1, postRoll: 0, output },
+    captions: [{ path: image, start: 0, end: 1.8, x: 12, y: 10 }],
+    zooms: [{ x: 0, y: 0, fraction: 0.625, start: 0, settle: 0.3, leave: 1.3, end: 1.7,
+      pans: [{ x: 0.25, y: 0, fraction: 0.75, start: 0.4, settle: 1.2 }] }],
+  })
+  const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer', maxBuffer: Infinity })
+  const firstDark = (frame, y) => {
+    const start = (frame * height + y) * width
+    return stdout.subarray(start, start + width).findIndex(value => value < 100)
+  }
+  for (let i = 12; i <= 36; i++) {
+    const u = (i - 12) / 24
+    const stripe = 256 + (80 / 0.75 - 256) * u * u * (3 - 2 * u)
+    assert.ok(Math.abs(firstDark(i, 50) - stripe) <= 2, `stripe on frame ${i}`)
+    assert.equal(firstDark(i, 20), 12)
+  }
+  assert.equal(firstDark(52, 50), 160)
+})

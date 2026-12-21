@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { runFiles } from './config.mjs'
 import { easeOutCubicExpression } from './easing.mjs'
 import { STEREO, verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
+import { overlapsZoom, zoomFilter, zoomFrames } from './zoom.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
@@ -21,7 +22,7 @@ const BT709 = 'colorspace=ispace=bt470bg:iprimaries=bt709:itrc=bt709:all=bt709:f
 const OVERLAY_COLORS = 'out_color_matrix=bt709:out_range=tv'
 
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
-export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [] }) {
+export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [], zooms }) {
   const { fps } = config.video
   const outputDuration = Math.max(1 / fps, trace.end + config.postRoll, ...trace.clicks.map((click) => click.at + CLICK.duration))
   if (audio && audio.offset >= outputDuration) {
@@ -29,7 +30,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
   }
   const filterPath = runFiles(directory).filter
   const duck = audio && narration ? await duckUnderVoice(audio, narration, signal) : []
-  const { captureGraph, script } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, overlayEofAction: ffmpeg.overlayEofAction })
+  const { captureGraph, script } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms, overlayEofAction: ffmpeg.overlayEofAction })
   await writeFile(filterPath, script)
   const outputTemp = join(dirname(config.output), `.traceframe-${randomUUID()}.tmp.mp4`)
   const inputs = {
@@ -80,12 +81,12 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
 }
 
 // Event times are seconds from the first frame of the raw video. Captions ({ path, start, end, x, y }) are images
-// placed in video pixels, drawn over the page and under the click pulses and cursor. Under the narration, `duck` turns
+// placed in video pixels, fixed in the frame through camera moves. Under the narration, `duck` turns
 // the audio down by `cut` dB from `start` to `end`: [{ start, end, cut }].
-export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narration, duck = [], captions = [], overlayEofAction }) {
+export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narration, duck = [], captions = [], zooms = [], overlayEofAction }) {
   const { clicks, moves } = trace
   const input = inputIndices(trace, audio, narration, captions)
-  const animatedOverlays = clicks.length > 0 || moves.length > 0 || captions.length > 0
+  const animatedOverlays = clicks.length > 0 || moves.length > 0 || captions.length > 0 || zooms.length > 0
   // Normalize Chrome's full-range JPEGs and convert their colours to the video's BT.709 once per captured picture,
   // before frames are duplicated to the output rate. Padding covers sub-frame takes and final rounding.
   const normalize = `scale=out_range=tv,format=yuv420p,${BT709}`
@@ -100,16 +101,26 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   // Overlays blend in the 4:2:0 format the video is encoded in. Converting every frame to 4:4:4 for them and back
   // took longer than encoding it. In 4:2:0 they start on even pixels, so each position is rounded to the nearest one.
   const overlay = `eof_action=${overlayEofAction}:format=yuv420`
-  // Captions go over the page, from [page0] to [video0], before the click pulses and cursor.
-  const page = (index) => (index < captions.length ? `page${index}` : 'video0')
+  const page = index => index < captions.length ? `page${index}` : 'video0'
   const pageFilter = animatedOverlays ? 'null' : `${normalize},setpts=PTS-STARTPTS`
   const filters = [`[${input.capture}:v]${pageFilter}[${page(0)}]`]
+  // A single caption can span both zoomed and wide clicks. During a zoom
+  // draw it after the camera so it stays fixed. On wide frames keep the
+  // cursor and pulses above it. The two overlays never draw on the same frame.
+  const fixed = []
   captions.forEach((caption, index) => {
     const start = number(caption.start)
+    const show = `between(t,${start},${number(caption.end)})`
+    const position = `overlay=x=${evenPixel(caption.x)}:y=${evenPixel(caption.y)}:${overlay}`
+    const shots = zooms.filter(zoom => overlapsZoom(zoom, caption))
+    const active = shots.length ? zoomFrames(shots, fps) : ''
+    const split = active ? `,split=2[fixed${index}]` : ''
+    const wide = active ? `${show}*not(${active})` : show
     filters.push(
-      `[${input[`caption${index}`]}:v]scale=${OVERLAY_COLORS},format=yuva420p,setpts=PTS-STARTPTS+${start}/TB[caption${index}]`,
-      `[${page(index)}][caption${index}]overlay=x=${evenPixel(caption.x)}:y=${evenPixel(caption.y)}:${overlay}:enable='between(t,${start},${number(caption.end)})'[${page(index + 1)}]`,
+      `[${input[`caption${index}`]}:v]scale=${OVERLAY_COLORS},format=yuva420p,setpts=PTS-STARTPTS+${start}/TB${split}[caption${index}]`,
+      `[${page(index)}][caption${index}]${position}:enable='${wide}'[${page(index + 1)}]`,
     )
+    if (active) fixed.push(`[fixed${index}]${position}:enable='${show}*${active}'`)
   })
   if (clicks.length) filters.push(`[${input.pulse}:v]format=rgba,split=${clicks.length}${clicks.map((_, index) => `[pulse${index}]`).join('')}`)
   clicks.forEach((click, index) => filters.push(...clickFilter(click, index, scale, overlay)))
@@ -130,7 +141,10 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
     const y = `${coordinate(move.from.y, CURSOR_HOTSPOT.y)}+${number((move.to.y - move.from.y) * scale)}*${eased}`
     filters.push(`[cursorVideo${index}][cursor${index + 1}]overlay=x='${evenExpression(x)}':y='${evenExpression(y)}':${overlay}:enable='${enable}'[cursorVideo${index + 1}]`)
   })
-  filters.push(`[cursorVideo${moves.length}]${animatedOverlays ? 'null' : `${pad},fps=${fps}`}[final]`)
+  const finish = animatedOverlays ? 'null' : `${pad},fps=${fps}`
+  const camera = i => i < fixed.length ? `camera${i}` : 'final'
+  filters.push(`[cursorVideo${moves.length}]${zooms.length ? zoomFilter(zooms, fps) : finish}[${camera(0)}]`)
+  fixed.forEach((filter, i) => filters.push(`[${camera(i)}]${filter}[${camera(i + 1)}]`))
   if (audio || narration) filters.push(...audioFilters(input, audio, narration, duck))
   return { captureGraph, script: filters.join(';') }
 }

@@ -14,6 +14,7 @@ import { createFlow, loadFlow } from './flow.mjs'
 import { pageChanges } from './page-changes.mjs'
 import { renderVideo } from './render.mjs'
 import { TraceframeError } from './errors.mjs'
+import { planZooms } from './zoom.mjs'
 import { startVoice } from './voice.mjs'
 
 const { version } = createRequire(import.meta.url)('../package.json')
@@ -43,7 +44,7 @@ export async function recordPage(options = {}) {
 
 async function recordFlow({ config, flow, signal, page }) {
   config.onProgress?.({ phase: 'startup' })
-  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), signal }).catch(error => {
+  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), autoZoom: config.autoZoom, signal }).catch(error => {
     signal?.throwIfAborted()
     throw error
   })
@@ -77,14 +78,18 @@ async function recordFlow({ config, flow, signal, page }) {
       await probeAudio(audio.path, signal)
     }
     // Captions keep clear of what changed on the page while they show and just before.
-    const changes = intervals => pageChanges({ rawPath, pictures: capture.pictures, intervals, viewport: config.viewport, signal })
+    const changes = (intervals, { includeFrame } = {}) => pageChanges({ rawPath, pictures: capture.pictures, intervals, viewport: config.viewport, signal, includeFrame })
     const narrated = narration ? await narration.finish({ directory, trace, pictures: capture.pictures, changes, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
     const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
       .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
     const silent = await silentOverlays(labels, { directory, trace, changes, viewport: config.viewport, scale: config.scale, signal },
       page?.context().browser() ?? narration?.browser, config.browser ?? process.env.CHROME_PATH)
     await narration?.close()
-    const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions: [...(narrated.captions ?? []), ...silent] })
+    const captions = [...(narrated.captions ?? []), ...silent]
+    const zooms = config.autoZoom ? await planZooms({
+      trace, captions, changes, viewport: config.viewport, postRoll: config.postRoll, fps: config.video.fps,
+    }) : []
+    const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions, zooms })
     const lines = narrated.audio?.spoken ?? []
     const advice = graphicsAdvice(capture.graphics, Boolean(page))
     if (capture.choppyScrolls) warnChoppy(capture.choppyScrolls, { fps: config.video.fps, scale: config.scale }, capture.graphics)
@@ -103,6 +108,7 @@ async function recordFlow({ config, flow, signal, page }) {
       ...(labels.length && { captions: labels.map(({ text, start, end }) => ({ text, start, end })) }),
       moveCount: trace.moves.length,
       clickCount: trace.clicks.length,
+      ...(config.autoZoom && { zooms: zooms.map(({ start, end }) => ({ start, end: Math.min(end, duration) })) }),
       ...(narration ? { lineCount: lines.length, lines } : {}),
       graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
       ...(capture.choppyScrolls && { choppyScrolls: capture.choppyScrolls }),
