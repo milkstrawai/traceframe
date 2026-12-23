@@ -45,10 +45,10 @@ function voiceSettings(voice) {
 }
 
 // The pointer timeline that render.mjs draws. Flow helpers add moves ({ at, duration, from, to, progress }) and clicks
-// ({ at, point } with optional context geometry for zoom), and the capture sets `end` when the flow returns.
+// ({ dwellAt, at, point } with optional context geometry for zoom), and the capture sets `end` when the flow returns.
 // Times are seconds from `clock`, the epoch milliseconds of the first video frame.
-// Targets ({ at, box }) are the elements the pointer sets off for, which
-// captions keep clear of; one without a box, from move() or scroll(), ends the one before.
+// Targets ({ at, box }) are the elements captions keep clear of. A stationary target
+// is already under the pointer. A target without a box ends the one before.
 // Transitions ({ start, end }) mark scrolls and page switches, when the camera should stay wide.
 export function createTrace(initialPointer) {
   return { initialPointer, moves: [], clicks: [], targets: [], marks: [], transitions: [] }
@@ -100,7 +100,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     const at = secondsSince(clock)
     // A person does not chase a target that shifts under a pointer already on it.
     if (pointInsideBox(pointer, target.box)) {
-      trace.targets.push({ at, box: target.box })
+      trace.targets.push({ at, box: target.box, stationary: true })
       return pointer
     }
     let point = await aimPoint(target)
@@ -128,6 +128,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     const dwell = durationSeconds(options.dwell ?? DWELL_SECONDS, 'click dwell', { allowZero: true })
     async function preparePress() {
       const point = await moveTo(locator, options.duration, 'click', handles)
+      const dwellAt = secondsSince(clock)
       await sleep(dwell * 1000)
       await line.beforePress?.()
       // Hold on to this element: a control may rename or hide itself once it is pressed.
@@ -137,9 +138,9 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
         throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
       })
       const context = await assertReceivesPointer(element, locator, point, handles, autoZoom)
-      return { point, element, context }
+      return { point, element, context, dwellAt }
     }
-    const { point, element, context } = await preparePress().catch(error => {
+    const { point, element, context, dwellAt } = await preparePress().catch(error => {
       signal?.throwIfAborted()
       line.signal?.throwIfAborted()
       if (error.code !== 'FLOW_TARGET_MOVED') throw error
@@ -160,7 +161,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     } finally {
       await page.mouse.up()
     }
-    trace.clicks.push({ at, point, ...(context && { context }) })
+    trace.clicks.push({ dwellAt, at, point, ...(context && { context }) })
     return at
   })
 

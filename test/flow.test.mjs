@@ -160,6 +160,8 @@ test('records each element the pointer sets off for, where it ends up', async ()
   await api.hover(target(page, { arrived }), { duration: 0.01 })
   await api.click(target(page, { start: arrived }), { duration: 0.01, dwell: 0 })
   assert.deepEqual(trace.targets.map((target) => target.box), [arrived, arrived])
+  assert.equal(trace.targets[0].stationary, undefined)
+  assert.equal(trace.targets[1].stationary, true)
   assert.ok(trace.targets[0].at <= trace.moves[0].at && trace.targets[1].at >= trace.targets[0].at)
   // Moving the pointer elsewhere ends the last element's use.
   await api.move({ x: 300, y: 250 }, { duration: 0.01 })
@@ -180,6 +182,7 @@ test('the click that say() uses presses only once its line is ready, and returns
   })
   assert.deepEqual(order, ['ready'])
   assert.equal(at, trace.clicks[0].at)
+  assert.ok(trace.clicks[0].dwellAt <= at - 0.04)
 
   // A line that fails while its target is still being checked stops the press.
   const line = new AbortController()

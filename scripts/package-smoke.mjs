@@ -45,6 +45,7 @@ try {
     '--url', pathToFileURL(join(examples, 'recipes.html')).href,
     '--flow', join(examples, 'recipes-flow.mjs'),
     '--audio', audio, '--audio-offset', '0.5',
+    '--adaptive-cursor', '--hide-idle-cursor', '--click-sound', '--click-volume', '0.8',
     '--capture-quality', '80', '--capture-diagnostics',
     '--run-dir', join(directory, 'capture ü'),
     '--out', join(directory, 'sample.mp4'),

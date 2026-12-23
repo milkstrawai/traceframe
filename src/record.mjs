@@ -44,7 +44,7 @@ export async function recordPage(options = {}) {
 
 async function recordFlow({ config, flow, signal, page }) {
   config.onProgress?.({ phase: 'startup' })
-  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), autoZoom: config.autoZoom, signal }).catch(error => {
+  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice || config.clickVolume), autoZoom: config.autoZoom, signal }).catch(error => {
     signal?.throwIfAborted()
     throw error
   })
@@ -113,7 +113,7 @@ async function recordFlow({ config, flow, signal, page }) {
       graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
       ...(capture.choppyScrolls && { choppyScrolls: capture.choppyScrolls }),
       runDirectory: config.runDirectory,
-      ...(audio || narrated.audio ? { audio: true } : {}),
+      ...(audio || narrated.audio || (config.clickVolume && trace.clicks.length) ? { audio: true } : {}),
       ...(capture.captureStats ? { captureStats: capture.captureStats } : {}),
     }
   } catch (error) {

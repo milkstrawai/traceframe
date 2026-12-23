@@ -2,12 +2,20 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 
+import { CURSOR_HOTSPOT, WIDE_CURSOR, WIDE_HOTSPOT } from '../src/cursor.mjs'
+
 const assets = fileURLToPath(new URL('../src/assets/', import.meta.url))
 const browser = await chromium.launch()
 
 try {
-  for (const name of ['cursor', 'click-pulse']) {
-    const svg = await readFile(`${assets}${name}.svg`, 'utf8')
+  for (const name of ['cursor', 'cursor-wide', 'click-pulse']) {
+    const source = name === 'cursor-wide' ? 'cursor' : name
+    let svg = await readFile(`${assets}${source}.svg`, 'utf8')
+    if (name === 'cursor-wide') {
+      const { x, y } = CURSOR_HOTSPOT
+      svg = svg.replace('<path', `<g transform="translate(${WIDE_HOTSPOT.x} ${WIDE_HOTSPOT.y}) scale(${WIDE_CURSOR}) translate(-${x} -${y})"><path`)
+        .replace('</svg>', '</g></svg>').replace('stroke-width="1.5"', 'stroke-width="1.8"')
+    }
     const width = Number(svg.match(/width="(\d+)"/)[1])
     const height = Number(svg.match(/height="(\d+)"/)[1])
     for (const scale of [1, 2]) {

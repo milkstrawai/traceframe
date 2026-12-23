@@ -320,3 +320,84 @@ test('a pan moves continuously between crops and keeps the caption fixed', async
   }
   assert.equal(firstDark(52, 50), 160)
 })
+
+test('the larger cursor stays anchored and gives back its extra size through zooms', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-cursor-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const ffmpeg = await probeFfmpeg({ autoZoom: true })
+  for (const scale of [1, 2]) {
+    const width = 160 * scale, height = 120 * scale, fps = 30 * scale
+    const rawPath = join(directory, scale + '.mkv'), output = join(directory, scale + '.mp4')
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=0x111827:s=${width}x${height}:d=2`, '-c:v', 'mjpeg', rawPath])
+    const centered = fraction => ({ x: (1 - fraction) / 2, y: (1 - fraction) / 2, fraction })
+    await renderVideo({ rawPath, directory, ffmpeg,
+      trace: { initialPointer: { x: 80, y: 60 }, moves: [], clicks: [], end: 2 },
+      config: { video: { width, height, fps }, scale, postRoll: 0, output, adaptiveCursor: true },
+      zooms: [{ ...centered(0.8), start: 0.1, settle: 0.5, leave: 1.5, end: 1.9,
+        pans: [{ ...centered(1 / 1.8), start: 0.6, settle: 1.2 }] }],
+    })
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer', maxBuffer: Infinity })
+    // Measure the white outline on a dark page, including any streak above the tip.
+    for (const [time, expected] of [[0, 27], [0.5, 27], [1.3, 34], [1.95, 27]]) {
+      const start = Math.round(time * fps) * width * height
+      const frame = stdout.subarray(start, start + width * height)
+      assert.ok(frame.subarray(0, width * (height / 2 - 3 * scale)).every(pixel => pixel < 64))
+      const first = frame.findIndex(pixel => pixel > 128), last = frame.findLastIndex(pixel => pixel > 128)
+      const size = (Math.floor(last / width) - Math.floor(first / width) + 1) / scale
+      assert.ok(Math.abs(size - expected) < 3, `height ${size} at ${time}s, scale ${scale}`)
+      assert.ok(Math.abs(first % width - width / 2) <= 3 * scale && Math.abs(first / width - height / 2) <= 3 * scale)
+    }
+  }
+})
+
+test('idle fades animate a still frame, come back before a repeated press and stay through a spoken point', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-idle-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const width = 160, height = 120, fps = 30
+  const rawPath = join(directory, 'capture.mkv'), output = join(directory, 'still.mp4'), path = join(directory, 'voice.wav')
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=white:s=160x120:r=1:d=14', '-c:v', 'mjpeg', rawPath])
+  await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=d=10', path])
+  const point = { x: 80, y: 60 }
+  const trace = { initialPointer: point, moves: [], targets: [], clicks: [], end: 14 }
+  const config = { video: { width, height, fps }, scale: 1, postRoll: 0, output, hideIdleCursor: true }
+  const ffmpeg = await probeFfmpeg({ audio: true, autoZoom: true })
+  async function darkness(time) {
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-ss', String(time), '-i', output, '-frames:v', '1',
+      '-vf', 'crop=24:24:78:58', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+    assert.equal(stdout.length, 24 * 24)
+    return 255 - Math.min(...stdout)
+  }
+  await renderVideo({ rawPath, directory, ffmpeg, trace, config })
+  assert.ok(await darkness(1.9) > 230)
+  const fading = await darkness(2.13)
+  assert.ok(fading > 50 && fading < 200)
+  assert.ok(await darkness(3) < 15)
+  trace.clicks.push({ point, dwellAt: 3.7, at: 3.95 }, { point, dwellAt: 4.1, at: 4.35 })
+  const box = { ...point, width: 20, height: 20 }
+  trace.targets = [{ at: 6.6, box, stationary: true }]
+  const zooms = [{ start: 3.2, settle: 4.45, leave: 5.35, end: 6.35, x: 0.1, y: 0.1, fraction: 0.8 }]
+  await renderVideo({ rawPath, directory, ffmpeg, trace, config, zooms, narration: { path, spoken: [{ start: 6.5, end: 10 }] } })
+  assert.ok(await darkness(2.8) < 15)
+  assert.ok(await darkness(3.2) > 230, 'show the pointer as the close-up begins')
+  assert.ok(await darkness(6.4) > 230, 'skip a gap too short to hide and return')
+  assert.ok(await darkness(9.8) > 230, 'keep a word cue visible')
+  assert.ok(await darkness(11) > 230, 'count idle time from the end of the explanation')
+  assert.ok(await darkness(13) < 15)
+
+  trace.targets = [0, 4, 8.5].map(at => ({ at, box, stationary: true }))
+  trace.clicks = [{ point, dwellAt: 0, at: 1 }, { point, dwellAt: 8.5, at: 11.8 }]
+  const spoken = [{ start: 1.1, end: 3.5 }, { start: 3.8, end: 4.35 }, { start: 4.75, end: 8 }]
+  const duringDwell = { start: 0.25, settle: 1.5, leave: 2, end: 3, x: 0.1, y: 0.1, fraction: 0.8 }
+  await renderVideo({ rawPath, directory, ffmpeg, trace, config, zooms: [duringDwell], narration: { path, spoken } })
+  assert.ok(await darkness(3.4) < 15, 'a zoomed click does not keep the pointer up for the next line')
+  assert.ok(await darkness(7.8) > 230, 'keep a hover through a line that starts after the UI settles')
+  assert.ok(await darkness(11.3) > 230, 'stay visible while dwelling before a press')
+
+  // The target is known before scrolling it into view. Only the move should wake the pointer.
+  trace.targets = [{ at: 3.5, box }]
+  trace.moves = [{ at: 4.5, duration: 0.5, from: point, to: { x: 140, y: 60 } }]
+  trace.clicks = []
+  await renderVideo({ rawPath, directory, ffmpeg, trace, config })
+  assert.ok(await darkness(4) < 15)
+  assert.ok(await darkness(4.5) > 230)
+})

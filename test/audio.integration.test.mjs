@@ -158,7 +158,7 @@ test('static audio errors reject before a caller-page flow and preserve the prev
       for (const input of [join(directory, 'missing.wav'), directory, rawPath]) {
         await assert.rejects(recordPage({ page, output, audio: { path: input }, flow: () => { called = true } }), { code: 'AUDIO_INVALID' })
       }
-      for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'failure.png', 'failure.json', 'narration.wav']) {
+      for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'failure.png', 'failure.json', 'narration.wav', 'clicks.pcm']) {
         const input = join(directory, name)
         await copyFile(path, input)
         await assert.rejects(recordPage({ page, output, runDirectory: directory, audio: { path: input }, flow: () => { called = true } }), { code: 'INVALID_CONFIG' })
@@ -373,5 +373,57 @@ test('padded audio cannot hide a truncated video or replace the previous output'
     }), { code: 'OUTPUT_MISMATCH' })
     assert.equal(await readFile(output, 'utf8'), 'previous output')
     assert.equal((await readdir(directory)).some((name) => name.endsWith('.tmp.mp4')), false)
+  })
+})
+
+test('click sound alone adds an AAC track only for helper presses', async () => {
+  await withMedia(async ({ directory }) => {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({ viewport })
+      await page.setContent('<button>Save</button>')
+      const target = page.getByRole('button')
+      const options = { page, output: join(directory, 'out.mp4'), clickSound: true, postRoll: 0.1 }
+      const quiet = await recordPage({ ...options, flow: async ({ hover }) => hover(target) })
+      assert.equal(quiet.audio, undefined)
+      const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv', quiet.output])
+      assert.equal(stdout, '')
+      const take = await recordPage({ ...options, flow: async ({ click }) => click(target) })
+      assert.equal(take.audio, true)
+      const { samples } = await inspect(take.output)
+      assert.ok(rms(samples, 0, 0, take.duration) > 0.001)
+    } finally {
+      await browser.close()
+    }
+  })
+})
+
+test('taps land on the press, scale independently and keep stereo and narration in sync', async () => {
+  await withMedia(async ({ directory, path, rawPath }) => {
+    const point = { x: 50, y: 50 }, output = join(directory, 'taps.mp4')
+    const trace = { initialPointer: point, moves: [], clicks: [0.093, 0.802].map(at => ({ at, point })), end: 1.2 }
+    const ffmpeg = await probeFfmpeg({ audio: true })
+    const config = { video: { ...viewport, fps: 30 }, scale: 1, postRoll: 0, output }
+    // The external file has a left tone at 0.25 s and a right tone at 0.6 s.
+    const narration = { path: join(directory, 'speech.wav'), spoken: [{ start: 0.95, end: 1.05 }] }
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', "aevalsrc=exprs='0.2*sin(2*PI*440*t)*between(t,0.95,1.05)':s=48000:d=1.2", narration.path])
+    for (const clickVolume of [1, 0.5, 2]) {
+      await renderVideo({ rawPath, directory, ffmpeg, trace, config: { ...config, clickVolume },
+        ...(clickVolume === 0.5 && { audio: { path, offset: 0 }, narration }) })
+      const { samples } = await inspect(output)
+      for (const channel of [0, 1]) {
+        for (const { at } of trace.clicks) {
+          assert.ok(rms(samples, channel, at - 0.03, at - 0.002) < 0.001)
+          const tap = rms(samples, channel, at, at + 0.03)
+          assert.ok(Math.abs(tap / clickVolume - 0.030) < 0.003, `click RMS ${tap} at ${at}`)
+          assert.ok(rms(samples, channel, at + 0.05, at + 0.09) < 0.001)
+        }
+        if (clickVolume === 0.5) {
+          const start = channel ? 0.6 : 0.25
+          assert.ok(rms(samples, channel, start + 0.01, start + 0.09) > 0.3)
+          assert.ok(Math.abs(rms(samples, channel, 0.96, 1.04) - 0.1) < 0.01)
+        }
+      }
+    }
   })
 })

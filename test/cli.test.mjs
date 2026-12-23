@@ -52,6 +52,10 @@ Options:
   --encoder-threads <count>    x264 encoder threads (0 selects automatically)
   --capture-quality <1–100>    JPEG frame quality (default: 85); higher keeps more detail
   --auto-zoom                  Zoom in on clicks when the action fits in view
+  --adaptive-cursor            Enlarge the pointer in wide shots and ease back during zooms
+  --hide-idle-cursor           Fade the pointer out during long pauses
+  --click-sound                Add a soft tap at each click pulse
+  --click-volume <0–2>         Volume multiplier for --click-sound (default: 1)
   --capture-diagnostics        Include frame delivery cadence and gaps in the JSON summary
   --post-roll <seconds>        Tail after the flow (default: 0.3)
   --ready-timeout <seconds>    Playwright default timeout during navigation and ready() (default: 30)

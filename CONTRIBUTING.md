@@ -43,7 +43,7 @@ The result is `examples/sample-video/.traceframe/sample.mp4`, about 48 seconds a
 
 To replace the README video, review the recording and attach the approved MP4 to the public pull request description. Put the generated attachment URL on its own line in the README. Before merging, check that the video plays while signed out of GitHub.
 
-The cursor, click pulse, and sample icons are original artwork under the repository’s MIT license. The fixture and sample pages use [Inter](https://github.com/rsms/inter) under the [SIL Open Font License](examples/fonts/OFL.txt).
+The cursor, click pulse, sample icons and synthesized click sound are original work under the repository’s MIT license. `src/assets/click.pcm` is a 58 ms mono tap at 48 kHz, signed 16-bit little-endian, peaking at −12 dBFS. The fixture and sample pages use [Inter](https://github.com/rsms/inter) under the [SIL Open Font License](examples/fonts/OFL.txt).
 
 ## Release
 
