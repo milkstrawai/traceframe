@@ -27,7 +27,9 @@ Keep recordings, login state, and private data out of Git and npm. Use synthetic
 
 ## Recreate the README demo
 
-The [sample project](examples/sample-video/scenes.json) records three scenes in a fictional reports app. It shows word-timed clicks, typing, scrolling, title cards, and a cut that shortens a wait. Run the scene manifest from the repository root.
+The [sample project](examples/sample-video/scenes.json) creates a report, compares teams, and shares a link. Automatic zoom brings clicks into focus. As the narrator names each team, the pointer moves to its card. A cut skips the wait for the report, and a title card introduces the sharing scene.
+
+Run the scene manifest from the repository root.
 
 ```sh
 sample=examples/sample-video/.traceframe
@@ -37,9 +39,9 @@ node src/cli.mjs scenes examples/sample-video/scenes.json --progress > "$sample/
   node src/cli.mjs review "$sample/sample.json"
 ```
 
-The result is `examples/sample-video/.traceframe/sample.mp4`, about 44 seconds at the standard preset. To refresh all takes after changing the page, fixtures, or Traceframe itself, update `defaults.appBuild` in the manifest. To replace one, pass `--retake` with its scene ID.
+The result is `examples/sample-video/.traceframe/sample.mp4`, about 48 seconds at the standard preset. To refresh all takes after changing the page, fixtures, or Traceframe itself, update `defaults.appBuild` in the manifest. To replace one, pass `--retake` with its scene ID.
 
-The README embeds an attachment from the [v0.11.0 release notes](https://github.com/milkstrawai/traceframe/releases/tag/v0.11.0). To replace it, review the recording, attach the approved MP4 to the release notes, and put the new attachment URL on its own line in the README.
+To replace the README video, review the recording and attach the approved MP4 to the public pull request description. Put the generated attachment URL on its own line in the README. Before merging, check that the video plays while signed out of GitHub.
 
 The cursor, click pulse, and sample icons are original artwork under the repository’s MIT license. The fixture and sample pages use [Inter](https://github.com/rsms/inter) under the [SIL Open Font License](examples/fonts/OFL.txt).
 
