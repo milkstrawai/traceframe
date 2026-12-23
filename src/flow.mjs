@@ -45,11 +45,13 @@ function voiceSettings(voice) {
 }
 
 // The pointer timeline that render.mjs draws. Flow helpers add moves ({ at, duration, from, to, progress }) and clicks
-// ({ at, point }), and the capture sets `end` when the flow returns. Times are seconds from `clock`, the epoch
-// milliseconds of the first video frame. Targets ({ at, box }) are the elements the pointer sets off for, which
+// ({ at, point } with optional context geometry for zoom), and the capture sets `end` when the flow returns.
+// Times are seconds from `clock`, the epoch milliseconds of the first video frame.
+// Targets ({ at, box }) are the elements the pointer sets off for, which
 // captions keep clear of; one without a box, from move() or scroll(), ends the one before.
+// Transitions ({ start, end }) mark scrolls and page switches, when the camera should stay wide.
 export function createTrace(initialPointer) {
-  return { initialPointer, moves: [], clicks: [], targets: [], marks: [] }
+  return { initialPointer, moves: [], clicks: [], targets: [], marks: [], transitions: [] }
 }
 
 export function secondsSince(clock) {
@@ -57,7 +59,7 @@ export function secondsSince(clock) {
 }
 
 // With `narration` (narration.mjs), the helpers include say().
-export function createFlowApi({ page, trace, clock, viewport, signal, narration, captions, switchTo, stats }) {
+export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, signal, narration, captions, switchTo, stats }) {
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
@@ -104,6 +106,7 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
     let point = await aimPoint(target)
     if (!insideViewport(point, viewport)) {
       const aim = await reveal(target.element, locator, moveSignal, handles)
+      trace.transitions.push({ start: at, end: secondsSince(clock) })
       if (!aim.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
       point = aim.point
     }
@@ -133,10 +136,10 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
       await element.waitForElementState('enabled', { signal }).catch((error) => {
         throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
       })
-      await assertReceivesPointer(element, locator, point, handles)
-      return { point, element }
+      const context = await assertReceivesPointer(element, locator, point, handles, autoZoom)
+      return { point, element, context }
     }
-    const { point, element } = await preparePress().catch(error => {
+    const { point, element, context } = await preparePress().catch(error => {
       signal?.throwIfAborted()
       line.signal?.throwIfAborted()
       if (error.code !== 'FLOW_TARGET_MOVED') throw error
@@ -157,13 +160,15 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
     } finally {
       await page.mouse.up()
     }
-    trace.clicks.push({ at, point })
+    trace.clicks.push({ at, point, ...(context && { context }) })
     return at
   })
 
   return {
     async switchPage(next) {
+      const start = secondsSince(clock)
       page = await switchTo(next, pointer, signal)
+      trace.transitions.push({ start, end: secondsSince(clock) })
       trace.targets.push({ at: secondsSince(clock) })
       return page
     },
@@ -198,8 +203,10 @@ export function createFlowApi({ page, trace, clock, viewport, signal, narration,
       async function perform() {
         signal?.throwIfAborted()
         checkPage(locator)
-        trace.targets.push({ at: secondsSince(clock) })
+        const start = secondsSince(clock)
+        trace.targets.push({ at: start })
         const { shown } = await alignScrollTarget(locator, signal, handles, block, duration, stats && (() => stats.beginScroll(clock)))
+        trace.transitions.push({ start, end: secondsSince(clock) })
         if (!shown) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
       }
     }),
@@ -595,23 +602,35 @@ function findScrolledTarget(locator, signal, handles) {
   })
 }
 
-async function assertReceivesPointer(element, locator, point, handles) {
+async function assertReceivesPointer(element, locator, point, handles, autoZoom) {
   const box = await element.boundingBox()
   if (!box || !pointInsideBox(point, box)) {
     throw new TraceframeError(`${locator} moved before the click.`, { code: 'FLOW_TARGET_MOVED' })
   }
-  const receivesPointer = await element.evaluate((target, { x, y }) => {
+  const hit = await element.evaluate((target, { x, y, autoZoom, box }) => {
     const rect = target.getBoundingClientRect()
     let current = target.getRootNode().elementFromPoint(rect.left + x * rect.width, rect.top + y * rect.height)
-    while (current) {
-      if (current === target || target.contains(current)) return true
+    while (current && !target.contains(current)) {
       current = current.assignedSlot ?? current.parentElement ?? current.getRootNode().host ?? null
     }
-    return false
-  }, relativePoint(point, box))
-  if (!receivesPointer || !(await framesReceivePointer(element, point, handles))) {
+    if (!current || !autoZoom) return Boolean(current)
+    // Measure before the click can remove the row. Only geometry leaves the page.
+    const group = target.closest('tr, [role="row"], li, [role="listitem"]') ?? target.labels?.[0]
+    const bounds = group?.getBoundingClientRect?.()
+    // Screen-reader labels can occupy a single pixel or sit outside the page.
+    if (!bounds || bounds.width <= 1 || bounds.height <= 1 || bounds.right <= 0 || bounds.bottom <= 0 ||
+      bounds.left >= innerWidth || bounds.top >= innerHeight) return true
+    // Playwright's box includes the position and scale of any enclosing frames.
+    const sx = box.width / rect.width, sy = box.height / rect.height
+    return { context: {
+      x: box.x + (bounds.x - rect.x) * sx, y: box.y + (bounds.y - rect.y) * sy,
+      width: bounds.width * sx, height: bounds.height * sy,
+    } }
+  }, { ...relativePoint(point, box), autoZoom, box })
+  if (!hit || !(await framesReceivePointer(element, point, handles))) {
     throw new TraceframeError(`${locator} is covered at the click point. If a dialog or toast covers it, wait until it closes; if a panel clips it or a sticky header or bar covers it, call scroll() on the target first.`, { code: 'FLOW_TARGET_OBSCURED' })
   }
+  return hit.context
 }
 
 async function framesReceivePointer(element, point, handles) {

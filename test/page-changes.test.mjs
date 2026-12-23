@@ -35,6 +35,13 @@ test('finds the cells where the page changed while each caption shows, and in th
   ] })
   assert.equal(still, undefined)
   assert.equal(skipped, undefined)
+  assert.equal(menu.frame, undefined)
+  const [staticPage, atPress] = await pageChanges({ rawPath, pictures, viewport, includeFrame: true,
+    intervals: [{ start: 0, end: 0.9 }, { start: 1.1, end: 2.5 }] })
+  assert.equal(staticPage.during, undefined)
+  assert.ok(staticPage.frame.cells.every(value => value > 240))
+  assert.ok(atPress.frame.cells[8 * 20 + 14] < 10) // The menu is open at the press.
+  assert.ok(atPress.frame.cells[2 * 20 + 2] > 240) // The toast has not appeared yet.
   const changed = ({ columns, cells }) => [...cells.keys()].filter(cell => cells[cell]).map(cell => [cell % columns, Math.floor(cell / columns)])
   // The 8-pixel cells of the 160×96 page: the menu covers 100–148 across and 60–92 down, the toast 8–40 and 8–24.
   const cells = (x0, x1, y0, y1) => Array.from({ length: (y1 - y0) * (x1 - x0) }, (_, k) => [x0 + k % (x1 - x0), y0 + Math.floor(k / (x1 - x0))])

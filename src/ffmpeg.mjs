@@ -11,7 +11,7 @@ const execFileAsync = promisify(execFile)
 // Sound as Traceframe mixes and joins it.
 export const STEREO = 'aformat=sample_fmts=fltp:sample_rates=48000:channel_layouts=stereo'
 
-export async function probeFfmpeg({ audio = false, signal } = {}) {
+export async function probeFfmpeg({ audio = false, autoZoom = false, signal } = {}) {
   const version = await runCommand('ffmpeg', ['-version'], { signal })
   const major = parseFfmpegMajor(version.stdout)
   if (!(major >= 5)) {
@@ -36,6 +36,9 @@ export async function probeFfmpeg({ audio = false, signal } = {}) {
   })
   if (!/^\s*D\s+lavfi\s/m.test(devices.stdout) || !/^\s*\S+\s+movie\s/m.test(filters.stdout)) {
     throw new TraceframeError('System FFmpeg needs the lavfi input device and the movie filter to render animated overlays.', { code: 'FFMPEG_UNSUPPORTED' })
+  }
+  if (autoZoom && !/^\s*\S+\s+perspective\s/m.test(filters.stdout)) {
+    throw new TraceframeError('Automatic zoom needs the FFmpeg perspective filter.', { code: 'FFMPEG_UNSUPPORTED' })
   }
   return {
     major,

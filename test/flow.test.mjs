@@ -40,6 +40,14 @@ function target(page, { start = box, arrived = start, beforeClick = arrived, pre
   }
 }
 
+test('the camera records the whole page switch as a transition', async () => {
+  const trace = createTrace({ x: 0, y: 0 })
+  const switchTo = async page => { await delay(30); return page }
+  await createFlowApi({ trace, clock: Date.now(), switchTo }).switchPage({})
+  const [{ start, end }] = trace.transitions
+  assert.ok(end - start >= 0.02)
+})
+
 test('marks use the first-frame clock, retain repeated names and reject empty names', () => {
   const trace = createTrace({ x: 0, y: 0 })
   const clock = Date.now() + 1000

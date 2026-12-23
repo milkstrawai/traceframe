@@ -77,6 +77,7 @@ function recordingConfig(options, viewport, defaults) {
   check(options.onProgress === undefined || typeof options.onProgress === 'function', 'onProgress must be a function.')
   const captureQuality = options.captureQuality ?? DEFAULTS.captureQuality
   check(Number.isInteger(captureQuality) && captureQuality >= 1 && captureQuality <= 100, 'Capture quality must be an integer from 1 to 100.')
+  check(options.autoZoom === undefined || typeof options.autoZoom === 'boolean', 'Auto zoom must be a boolean.')
   check(options.captureDiagnostics === undefined || typeof options.captureDiagnostics === 'boolean', 'Capture diagnostics must be a boolean.')
   check(video.width % 2 === 0 && video.height % 2 === 0, 'At scale 1, the viewport width and height must be even.')
 
@@ -97,6 +98,7 @@ function recordingConfig(options, viewport, defaults) {
     video,
     onProgress: options.onProgress,
     ...encoderOptions(options),
+    autoZoom: options.autoZoom ?? false,
     captureQuality,
     captureDiagnostics: options.captureDiagnostics ?? false,
     scale,

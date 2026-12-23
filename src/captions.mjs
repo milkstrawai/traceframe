@@ -130,7 +130,9 @@ export async function renderLabels({ labels, draw, changes, directory, prefix, v
   return labels.map(({ start, end, position, avoid }, index) => {
     const { box, image } = drawn[index]
     const y = captionY({ start, end, box, position, avoid, changed: changed[index] }, trace, viewport)
-    return { path: paths[index], start, end, x: Math.round(image.x * scale), y: Math.round((image.y + y - box.y) * scale) }
+    // Keep the same clearance around the caption during a camera move.
+    return { path: paths[index], start, end, box: grow({ ...box, y }, TARGET_MARGIN), avoid,
+      x: Math.round(image.x * scale), y: Math.round((image.y + y - box.y) * scale) }
   })
 }
 

@@ -58,6 +58,14 @@ test('both recording paths accept an optional app build label', () => {
   }
 })
 
+test('automatic zoom is opt-in for either recording API', () => {
+  for (const configure of [options => createConfig({ ...base, ...options }), options => createPageConfig({ page, ...options })]) {
+    assert.equal(configure({}).autoZoom, false)
+    assert.equal(configure({ autoZoom: true }).autoZoom, true)
+    assert.throws(() => configure({ autoZoom: 'false' }), { code: 'INVALID_CONFIG' })
+  }
+})
+
 test('capture quality and diagnostics are explicit settings for both recording APIs', () => {
   for (const configure of [(options) => createConfig({ ...base, ...options }), (options) => createPageConfig({ page, ...options })]) {
     assert.equal(configure({}).captureQuality, 85)

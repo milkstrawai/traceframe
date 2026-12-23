@@ -33,6 +33,7 @@ const OPTIONS = {
   'encoder-preset': { key: 'encoderPreset', value: '<name>', help: `x264 encoding speed (default: ${DEFAULTS.encoderPreset})` },
   'encoder-threads': { key: 'encoderThreads', type: Number, value: '<count>', help: 'x264 encoder threads (0 selects automatically)' },
   'capture-quality': { key: 'captureQuality', type: Number, value: '<1–100>', help: `JPEG frame quality (default: ${DEFAULTS.captureQuality}); higher keeps more detail` },
+  'auto-zoom': { key: 'autoZoom', type: Boolean, help: 'Zoom in on clicks when the action fits in view' },
   'capture-diagnostics': { key: 'captureDiagnostics', type: Boolean, help: 'Include frame delivery cadence and gaps in the JSON summary' },
   'post-roll': { key: 'postRoll', type: Number, value: '<seconds>', help: `Tail after the flow (default: ${DEFAULTS.postRoll})` },
   'ready-timeout': { key: 'readyTimeout', type: Number, value: '<seconds>', help: `Playwright default timeout during navigation and ready() (default: ${DEFAULTS.readyTimeout})` },

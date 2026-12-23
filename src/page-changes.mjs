@@ -4,7 +4,7 @@ import { runCommand } from './ffmpeg.mjs'
 
 // Pictures are compared on a grid of cells this many CSS pixels square. They are decoded at an eighth of their size,
 // from each JPEG block's average alone, which takes a few milliseconds each.
-const CELL = 8
+export const CELL = 8
 // A cell has changed when its brightness moved by more than this, out of 255. Blocks that did not change decode the
 // same.
 const THRESHOLD = 2
@@ -18,8 +18,9 @@ const SAMPLES = 4
 // it starts, and `before` it, over the LOOKBACK seconds to its start. Each is a grid, { columns, rows, cells }, with a
 // 1 in `cells` for each cell that changed, row by row. `during` is undefined when no new picture arrived while the
 // caption shows, and the result is undefined when none arrived from LOOKBACK seconds before.
-export async function pageChanges({ rawPath, pictures, intervals, viewport, signal }) {
-  const plans = intervals.map(interval => interval && samplePictures(pictures, interval))
+// Zoom framing also uses the low-resolution picture at the press, even on a static page.
+export async function pageChanges({ rawPath, pictures, intervals, viewport, signal, includeFrame = false }) {
+  const plans = intervals.map(interval => interval && samplePictures(pictures, interval, includeFrame))
   const used = [...new Set(plans.flatMap(plan => plan ? [plan.lookBack, plan.first, ...plan.during] : []))].sort((a, b) => a - b)
   if (!used.length) return plans.map(() => undefined)
   const columns = Math.ceil(viewport.width / CELL), rows = Math.ceil(viewport.height / CELL), size = columns * rows
@@ -47,7 +48,11 @@ export async function pageChanges({ rawPath, pictures, intervals, viewport, sign
     }
     return { columns, rows, cells }
   }
-  return plans.map(plan => plan && { during: changed(plan.first, plan.during), before: changed(plan.lookBack, [plan.first]) })
+  return plans.map(plan => plan && {
+    during: changed(plan.first, plan.during),
+    before: changed(plan.lookBack, [plan.first]),
+    ...(includeFrame && { frame: { columns, rows, cells: decoded.get(plan.first) } }),
+  })
 }
 
 // How many changed cells `rect`, in CSS pixels, covers: each counts by the share of it inside `rect`.
@@ -64,12 +69,28 @@ export function changedArea(rect, { columns, rows, cells }) {
 
 // Indices of the last picture LOOKBACK seconds before `start`, of the one showing at `start`, and of up to SAMPLES
 // new pictures after it until `end`; undefined when the page did not change.
-function samplePictures(pictures, { start, end }) {
+function samplePictures(pictures, { start, end }, includeFrame) {
   const showing = at => Math.max(0, pictures.findLastIndex(picture => picture.at <= at))
   const lookBack = showing(start - LOOKBACK), first = showing(start)
   const during = []
   for (let index = first + 1; index < pictures.length && pictures[index].at <= end; index++) during.push(index)
-  if (lookBack === first && !during.length) return undefined
+  if (!includeFrame && lookBack === first && !during.length) return undefined
   return { lookBack, first, during: during.length <= SAMPLES ? during
     : Array.from({ length: SAMPLES }, (_, k) => during[Math.round(k * (during.length - 1) / (SAMPLES - 1))]) }
+}
+
+// The extent of a sampled response, in CSS pixels.
+export function changedBounds(grid) {
+  if (!grid) return
+  const { cells, columns, rows } = grid
+  let left = columns, right = -1, top = rows, bottom = -1
+  for (let i = 0; i < cells.length; i++) {
+    if (!cells[i]) continue
+    const x = i % columns, y = Math.floor(i / columns)
+    left = Math.min(left, x)
+    right = Math.max(right, x)
+    top = Math.min(top, y)
+    bottom = y
+  }
+  if (right >= 0) return { x: left * CELL, y: top * CELL, width: (right - left + 1) * CELL, height: (bottom - top + 1) * CELL }
 }

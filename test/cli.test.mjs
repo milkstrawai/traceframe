@@ -51,6 +51,7 @@ Options:
   --encoder-preset <name>      x264 encoding speed (default: veryfast)
   --encoder-threads <count>    x264 encoder threads (0 selects automatically)
   --capture-quality <1–100>    JPEG frame quality (default: 85); higher keeps more detail
+  --auto-zoom                  Zoom in on clicks when the action fits in view
   --capture-diagnostics        Include frame delivery cadence and gaps in the JSON summary
   --post-roll <seconds>        Tail after the flow (default: 0.3)
   --ready-timeout <seconds>    Playwright default timeout during navigation and ready() (default: 30)

@@ -43,6 +43,7 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--encoder-preset <name>` | `encoderPreset` | x264 speed. Default `veryfast`. |
 | `--encoder-threads <count>` | `encoderThreads` | 0–256 threads. Default 0 selects automatically. |
 | `--capture-quality <1–100>` | `captureQuality` | Chromium JPEG quality. Default 85. |
+| `--auto-zoom` | `autoZoom` | [Zoom in on clicks](recording-flows.md#automatic-zoom) during export. Off by default. |
 | `--capture-diagnostics` | `captureDiagnostics` | Include [`captureStats`](performance.md#capture-diagnostics) in the summary. |
 | `--progress` | `onProgress` | [Progress events](#progress) on stderr or a synchronous callback. |
 | — | `signal` | An `AbortSignal` for [cancellation](#errors-and-cancellation). |
@@ -90,6 +91,7 @@ Cancellation skips the failure report. Invalid settings, flow loading errors, an
 | `startedAt` | First frame’s timestamp in epoch milliseconds. Cue times are seconds from this frame. |
 | `marks` | Named [timestamps](flow-api.md#timing-and-limits) as `{ name, at }`. |
 | `moveCount`, `clickCount` | Recorded pointer moves and clicks. |
+| `zooms` | With automatic zoom enabled, each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
 | `captions` | Silent captions, when present, as `{ text, start, end }`. |
 | `lineCount`, `lines` | With voice enabled, the number and timing of [spoken lines](flow-api.md#spoken-lines-in-the-summary). |
 | `audio` | `true` when the file has an audio track. |
