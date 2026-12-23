@@ -23,9 +23,9 @@ narrated MP4 with a chapter for each new or changed user flow in this
 branch or PR.
 ```
 
-## 44-second demo
+## 48-second demo
 
-https://github.com/user-attachments/assets/c9799dc4-f667-4f71-a7bf-49c76d9c0daf
+https://github.com/user-attachments/assets/1c077ef2-7d87-4484-80c3-8df4382a2dfb
 
 [See how it was recorded](https://github.com/milkstrawai/traceframe/tree/main/examples/sample-video)
 
