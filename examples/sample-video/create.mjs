@@ -1,26 +1,42 @@
 export const voice = true
-export const initialPointer = { x: 760, y: 560 }
+export const initialPointer = { x: 760, y: 545 }
 
 export async function ready({ page }) {
   await page.getByRole('heading', { name: 'Reports', exact: true }).waitFor()
   await page.evaluate(() => document.fonts.ready)
 }
 
-export default async function ({ page, click, hover, say, mark, wait }) {
+export default async function ({ page, click, hover, say, move, mark, wait }) {
+  const button = name => page.getByRole('button', { name, exact: true })
   const name = page.getByRole('textbox', { name: 'Name' })
-  await say('Here are the saved reports for our workspace.', () => hover(page.getByRole('article', { name: 'Trial conversions' }), { duration: 1.2 }))
-  await say('Choose New report to make one.', { click: page.getByRole('button', { name: 'New report' }), on: 'New report' })
-  await say('Give it a name, and count the last thirty days.', async () => {
-    await click(name)
-    await name.pressSequentially('Monthly sign-ups', { delay: 55 })
-    await click(page.getByRole('radio', { name: '30 days' }))
+  const month = page.getByRole('radio', { name: '30 days' })
+  const press = (on, target) => ({ on, hover: target, run: () => click(target, { dwell: 0 }) })
+
+  await say('Which team’s sign-ups grew fastest?')
+  await say('To find out, choose New report.', { click: button('New report'), on: 'New report' })
+  await say('Name it Monthly sign-ups.', {
+    captionText: 'Name it “Monthly sign-ups”.',
+    async during() {
+      await hover(name)
+      await wait(0.18)
+      await name.pressSequentially('Monthly sign-ups', { delay: 60 })
+    },
   })
-  await say('Then press Create.', { click: page.getByRole('button', { name: 'Create' }), on: 'Create' })
-  // The report takes a few seconds to build. The scene cuts from here to the finished report.
+  await say('Choose thirty days, then click Create.', {
+    captionText: 'Choose 30 days, then click Create.',
+    cues: [press('thirty days', month), press('Create', button('Create'))],
+  })
+  await wait(0.5)
   mark('building')
   await page.getByRole('heading', { name: 'Daily sign-ups' }).waitFor()
   mark('ready')
-  await wait(0.5)
-  await say('The chart shows sign-ups for each day.', { avoid: page.getByRole('figure', { name: 'Daily sign-ups chart' }) })
-  await wait(1.4)
+  await wait(0.38)
+  const stat = page.locator('.stat').filter({ hasText: 'Sign-ups' })
+  await say('Overall, sign-ups rose twelve percent.', {
+    captionText: 'Up 12% overall.',
+    avoid: stat,
+    during: () => hover(stat, { duration: 0.72 }),
+  })
+  await move({ x: 1242, y: 156 }, { duration: 0.92 })
+  await wait(0.18)
 }

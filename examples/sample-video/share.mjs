@@ -1,5 +1,5 @@
 export const voice = true
-export const initialPointer = { x: 700, y: 520 }
+export const initialPointer = { x: 760, y: 394 }
 
 export async function ready({ page }) {
   await page.evaluate(() => window.sample.showReport())
@@ -7,9 +7,10 @@ export async function ready({ page }) {
 }
 
 export default async function ({ page, say, wait }) {
-  await say('Choose Share to send it to the team.', { click: page.getByRole('button', { name: 'Share' }), on: 'Share' })
-  await say('Then copy the link.', { click: page.getByRole('button', { name: 'Copy link' }), on: 'copy' })
+  const button = name => page.getByRole('button', { name, exact: true })
+  await say('To send the report, click Share.', { click: button('Share'), on: 'Share', caption: 'top' })
+  await say('Then choose Copy link.', { click: button('Copy link'), on: 'Copy link' })
   await page.getByRole('status').filter({ hasText: 'Link copied' }).waitFor()
-  await say('Anyone in the workspace can open it.')
-  await wait(1.2)
+  await say('Anyone in the workspace can open the report.')
+  await wait(1.3)
 }
