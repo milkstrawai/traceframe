@@ -44,6 +44,7 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--encoder-threads <count>` | `encoderThreads` | 0–256 threads. Default 0 selects automatically. |
 | `--capture-quality <1–100>` | `captureQuality` | Chromium JPEG quality. Default 85. |
 | `--auto-zoom` | `autoZoom` | [Zoom in on clicks](recording-flows.md#automatic-zoom) during export. Off by default. |
+| `--keep-loading-flashes` | `keepLoadingFlashes` | Show [brief blank screens during navigation](recording-flows.md#loading-flashes) as captured. Off by default. |
 | `--adaptive-cursor` | `adaptiveCursor` | [Enlarge the pointer](recording-flows.md#cursor-and-click-effects) by up to 40% in wide shots. Off by default. |
 | `--hide-idle-cursor` | `hideIdleCursor` | Fade the pointer out during long pauses. Off by default. |
 | `--click-sound` | `clickSound` | Add press and release sounds to [clicks and drags](flow-api.md#pointer). Off by default. |
@@ -74,7 +75,7 @@ By default Traceframe removes temporary files when the take ends. To keep them, 
 
 | File | When available |
 | --- | --- |
-| `capture.mkv` | Raw frames before overlays. Can be incomplete after interruption. |
+| `capture.mkv` | Raw frames including loading flashes, before overlays. Can be incomplete after interruption. |
 | `render.filter` | FFmpeg filter instructions for export. |
 | `narration.wav` | Synthesized voice track. |
 | `clicks.pcm` | Click sounds before volume adjustment, when used. Signed 16-bit little-endian mono at 48 kHz. |
@@ -96,6 +97,7 @@ Cancellation skips the failure report. Invalid settings, flow loading errors, an
 | `startedAt` | First frame’s timestamp in epoch milliseconds. Cue times are seconds from this frame. |
 | `marks` | Named [timestamps](flow-api.md#timing-and-limits) as `{ name, at }`. |
 | `moveCount`, `clickCount`, `dragCount` | Recorded pointer moves, clicks and drags. A drag counts as one or two moves and zero clicks. |
+| `hiddenFlashes` | Each hidden loading flash as `{ start, end, color }` in seconds, with `color` set to `"white"` or `"black"`. Omitted when none were hidden. |
 | `zooms` | With automatic zoom enabled, each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
 | `captions` | Silent captions, when present, as `{ text, start, end }`. |
 | `lineCount`, `lines` | With voice enabled, the number and timing of [spoken lines](flow-api.md#spoken-lines-in-the-summary). |

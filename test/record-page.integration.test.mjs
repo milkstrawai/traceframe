@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { chromium } from 'playwright'
 
 import { chromiumGpuArgs, recordPage } from '../src/index.mjs'
+import { outputFrame } from '../src/page-changes.mjs'
 import { assertDecodes } from './helpers.mjs'
 
 const run = promisify(execFile)
@@ -67,6 +68,71 @@ for (const scale of [1, 2]) {
     }, { scale })
   })
 }
+
+test('navigation hides white and black flashes in the export only, unless the caller keeps them', async () => {
+  await withPage(async ({ page, options, directory }) => {
+    const listeners = page.listenerCount('framenavigated')
+    async function levels(path) {
+      const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', path, '-vf', 'crop=8:8:0:0,scale=1:1,format=gray',
+        '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+      return stdout
+    }
+    for (const keep of [false, true]) {
+      const runDirectory = join(directory, String(keep))
+      const result = await recordPage({ ...options, runDirectory, keepLoadingFlashes: keep, flow: async ({ wait, scroll }) => {
+        await wait(0.2)
+        for (const [blank, loaded] of [['white', '#aaa'], ['black', '#444']]) {
+          await page.goto('data:text/html,<body style="background:' + blank + '">')
+          await page.evaluate(color => {
+            setTimeout(() => {
+              document.body.style.background = color
+              document.body.innerHTML = '<h1>Ready</h1>'
+            }, 220)
+          }, loaded)
+          await scroll(page.getByRole('heading'))
+          await wait(0.2)
+        }
+      } })
+      assert.equal(page.listenerCount('framenavigated'), listeners)
+      const raw = await levels(join(runDirectory, 'capture.mkv'))
+      assert.ok(raw.some(v => v < 5) && raw.some(v => v > 250))
+      const video = await levels(result.output)
+      if (keep) {
+        assert.equal(result.hiddenFlashes, undefined)
+        assert.ok(video.some(v => v < 5) && video.some(v => v > 250))
+      } else {
+        assert.deepEqual(result.hiddenFlashes.map(f => f.color), ['white', 'black'])
+        assert.ok(video.every(v => v > 5 && v < 250))
+        for (const { start, end } of result.hiddenFlashes) {
+          const first = outputFrame(start, result.fps), next = outputFrame(end, result.fps)
+          assert.ok(video.subarray(first, next).every(v => Math.abs(v - video[first - 1]) < 5))
+          assert.ok(Math.abs(video[next] - video[first - 1]) > 25)
+        }
+      }
+    }
+  })
+})
+
+test('a navigation can hide a flash within a duplicate tab but never across a tab switch', async () => {
+  await withPage(async ({ page, context, options }) => {
+    const duplicate = await context.newPage()
+    await duplicate.goto(page.url())
+    const result = await recordPage({ ...options, flow: async ({ wait, switchPage }) => {
+      await wait(0.2)
+      await switchPage(duplicate)
+      await wait(0.2)
+      await duplicate.goto('data:text/html,<body style="background:white">')
+      await wait(0.2)
+      await duplicate.evaluate(() => { document.body.style.background = '#888' })
+      await wait(0.2)
+      await duplicate.goto('data:text/html,<body style="background:black">')
+      await wait(0.2)
+      await switchPage(page)
+      await wait(0.2)
+    } })
+    assert.deepEqual(result.hiddenFlashes.map(f => f.color), ['white'])
+  })
+})
 
 test('a helper click can zoom during export without changing the caller page', async () => {
   await withPage(async ({ page, options }) => {

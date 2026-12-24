@@ -78,6 +78,7 @@ function recordingConfig(options, viewport, defaults) {
   const captureQuality = options.captureQuality ?? DEFAULTS.captureQuality
   check(Number.isInteger(captureQuality) && captureQuality >= 1 && captureQuality <= 100, 'Capture quality must be an integer from 1 to 100.')
   check(options.autoZoom === undefined || typeof options.autoZoom === 'boolean', 'Auto zoom must be a boolean.')
+  check(options.keepLoadingFlashes === undefined || typeof options.keepLoadingFlashes === 'boolean', 'Keep loading flashes must be a boolean.')
   check(options.adaptiveCursor === undefined || typeof options.adaptiveCursor === 'boolean', 'Adaptive cursor must be a boolean.')
   check(options.hideIdleCursor === undefined || typeof options.hideIdleCursor === 'boolean', 'Hide idle cursor must be a boolean.')
   check(options.clickSound === undefined || typeof options.clickSound === 'boolean', 'Click sound must be a boolean.')
@@ -103,6 +104,7 @@ function recordingConfig(options, viewport, defaults) {
     onProgress: options.onProgress,
     ...encoderOptions(options),
     autoZoom: options.autoZoom ?? false,
+    keepLoadingFlashes: options.keepLoadingFlashes ?? false,
     adaptiveCursor: options.adaptiveCursor ?? false,
     hideIdleCursor: options.hideIdleCursor ?? false,
     clickVolume: options.clickSound ? options.clickVolume ?? 1 : 0,

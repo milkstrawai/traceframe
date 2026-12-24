@@ -1,5 +1,6 @@
 import { easePoint } from './easing.mjs'
 import { WIDE_CURSOR, WIDE_HOTSPOT } from './cursor.mjs'
+import { sum } from './ffmpeg.mjs'
 import { CELL, changedBounds } from './page-changes.mjs'
 
 // In seconds. Most of the approach happens before the press. Let the last
@@ -324,12 +325,4 @@ function perspective(zooms, fps, corner) {
 // Both endpoints of the easing curve are already fully wide.
 export function zoomFrames(zooms, fps) {
   return sum(zooms.map(({ start, end }) => `between(round(t*${fps}),${Math.round(start * fps) + 1},${Math.round(end * fps) - 1})`))
-}
-
-// FFmpeg limits expression depth to 100. A flat chain of additions can exceed
-// that at the click limit, even though only one shot is active at a time.
-function sum(terms) {
-  if (terms.length === 1) return terms[0]
-  const mid = Math.floor(terms.length / 2)
-  return `(${sum(terms.slice(0, mid))}+${sum(terms.slice(mid))})`
 }

@@ -73,6 +73,34 @@ test('frames near output-frame boundaries keep their own output frames', async (
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
+test('a loading flash holds only the page, including duplicate pictures under a moving cursor', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-hold-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const rawPath = join(directory, 'capture.mkv'), output = join(directory, 'video.mp4')
+  const video = { width: 160, height: 120, fps: 60 }
+  const capture = createJpegCapture(rawPath, { ...video, onError: assert.fail })
+  // The gray image and the flash land on the same output frame. A hold must never reveal gray.
+  for (const [color, times] of [['0x444444', [0]], ['gray', [96]], ['white', [100.25, 200]], ['0xaaaaaa', [300.75]]]) {
+    const path = join(directory, color + '.jpg')
+    await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=160x120:c=' + color, '-frames:v', '1', path])
+    const data = await readFile(path)
+    for (const timestamp of times) await capture.append({ timestamp, data })
+  }
+  await capture.stop(500)
+  const from = { x: 20, y: 50 }
+  await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg(),
+    config: { video, scale: 1, postRoll: 0, output },
+    trace: { initialPointer: from, clicks: [], moves: [{ at: 0.1, duration: 0.2, from, to: { x: 120, y: 50 } }], end: 0.5 },
+    hiddenFlashes: [{ start: 0.10025, end: 0.30075, color: 'white' }],
+  })
+  const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+  const size = video.width * video.height
+  assert.equal(stdout.length, 30 * size)
+  for (let i = 0; i < 30; i++) assert.ok(Math.abs(stdout[i * size] - (i < 18 ? 68 : 170)) < 5)
+  const tip = i => stdout.subarray(i * size, (i + 1) * size).findIndex(v => v < 20) % video.width
+  assert.ok(tip(16) - tip(6) > 80)
+})
+
 test('a click without cursor movement still animates between sparse captured frames', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-click-only-'))
   try {

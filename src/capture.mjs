@@ -49,12 +49,18 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
   let heartbeat
   const reservations = new Map()
   const pageMessages = collectPageMessages()
+  const navigations = []
+  let subscriptionId = 0
   let subscription
   let transition
   let failed = false
   let capture
+  function onNavigation(frame) {
+    if (frame === subscription.mainFrame()) navigations.push({ at: secondsSince(clock), source: subscriptionId })
+  }
   async function stopSubscription({ allowClosed = false } = {}) {
     const previous = subscription
+    previous?.off('framenavigated', onNavigation)
     subscription = undefined
     if (previous && !(allowClosed && previous.isClosed())) await previous.screencast.stop()
   }
@@ -95,6 +101,8 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     if (browser) reservations.set(page, reservePage(page))
 
     async function subscribe(target, actionSignal) {
+      // Frames from the outgoing tab can arrive after the first frame from the new tab.
+      const source = ++subscriptionId
       const firstFrame = Promise.withResolvers()
       let firstSize
       await target.screencast.start({ size: { width: config.video.width, height: config.video.height }, fps: SCREENCAST_FPS, quality: config.captureQuality, onFrame: frame => {
@@ -106,7 +114,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
           return
         }
         stats.observe(frame.timestamp, performance.now())
-        return capture.append(frame)
+        return capture.append({ ...frame, source })
       } })
       subscription = target
       actionSignal.throwIfAborted()
@@ -118,6 +126,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       )
       clock ??= frame.timestamp
       assertFrameSize(frame, config)
+      if (!config.keepLoadingFlashes) target.on('framenavigated', onNavigation)
     }
     await subscribe(page, signal)
     if (!browser) {
@@ -186,7 +195,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     // Each new page picture's time in seconds from the first frame, and where it lies in the capture.
     const pictures = capture.pictures.map(({ timestamp, ...picture }) => ({ at: (timestamp - clock) / 1000, ...picture }))
     alignDrags(trace.moves, pictures, config.video.fps)
-    return { rawPath, trace, pictures, startedAt: clock, graphics, ...(choppy.length && { choppyScrolls: choppy }),
+    return { rawPath, trace, pictures, navigations, startedAt: clock, graphics, ...(choppy.length && { choppyScrolls: choppy }),
       ...(config.captureDiagnostics ? { captureStats: { ...summary, ...capture.stats } } : {}) }
   } catch (error) {
     failed = true

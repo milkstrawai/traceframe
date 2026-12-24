@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto'
 import { runFiles } from './config.mjs'
 import { CURSOR_HOTSPOT, cursorFades, pointerPresses, WIDE_HOTSPOT } from './cursor.mjs'
 import { easeExpression } from './easing.mjs'
-import { STEREO, verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
+import { STEREO, sum, verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
+import { outputFrame } from './page-changes.mjs'
 import { cursorZoomFilter, overlapsZoom, zoomFilter, zoomFrames } from './zoom.mjs'
 import { TraceframeError } from './errors.mjs'
 
@@ -21,7 +22,7 @@ const BT709 = 'colorspace=ispace=bt470bg:iprimaries=bt709:itrc=bt709:all=bt709:f
 const OVERLAY_COLORS = 'out_color_matrix=bt709:out_range=tv'
 
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
-export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [], zooms }) {
+export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [], zooms, hiddenFlashes }) {
   const { fps } = config.video
   const { filter: filterPath, clicks: clickPath } = runFiles(directory)
   const presses = config.clickVolume ? pointerPresses(trace) : []
@@ -34,7 +35,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
   const hasAudio = Boolean(audio || narration || clickVolume)
   const duck = audio && narration ? await duckUnderVoice(audio, narration, signal) : []
   const fades = config.hideIdleCursor ? cursorFades(trace, narration?.spoken ?? [], outputDuration, zooms) : []
-  const { captureGraph, script, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms,
+  const { captureGraph, script, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms, hiddenFlashes,
     adaptiveCursor: config.adaptiveCursor, fades, clickVolume, overlayEofAction: ffmpeg.overlayEofAction })
   await writeFile(filterPath, script)
   const outputTemp = join(dirname(config.output), `.traceframe-${randomUUID()}.tmp.mp4`)
@@ -89,7 +90,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
 // Event times are seconds from the first frame of the raw video. Captions ({ path, start, end, x, y }) are images
 // placed in video pixels, fixed in the frame through camera moves. Under the narration, `duck` turns
 // the audio down by `cut` dB from `start` to `end`: [{ start, end, cut }].
-export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narration, duck = [], captions = [], zooms = [],
+export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narration, duck = [], captions = [], zooms = [], hiddenFlashes = [],
   adaptiveCursor, fades = [], clickVolume, overlayEofAction }) {
   const { clicks, moves } = trace
   // The input arguments and the stream references in the graph must use the same order.
@@ -101,9 +102,14 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   captions.forEach((_, index) => inputNames.push(`caption${index}`))
   const input = Object.fromEntries(inputNames.map((name, index) => [name, index]))
   const animatedOverlays = clicks.length > 0 || moves.length > 0 || captions.length > 0 || zooms.length > 0 || fades.length > 0
+  // Skip every source picture on a blank output frame, so fps repeats the last
+  // picture the viewer actually saw. The capture's timestamps are in microseconds.
+  const skip = hiddenFlashes.map(({ start, end }) =>
+    `between(round(pts*${fps}/1000000),${outputFrame(start, fps)},${outputFrame(end, fps) - 1})`)
+  const select = skip.length ? `select='not(${sum(skip)})',` : ''
   // Normalize Chrome's full-range JPEGs and convert their colours to the video's BT.709 once per captured picture,
   // before frames are duplicated to the output rate. Padding covers sub-frame takes and final rounding.
-  const normalize = `scale=out_range=tv,format=yuv420p,${BT709}`
+  const normalize = `${select}scale=out_range=tv,format=yuv420p,${BT709}`
   const pad = 'tpad=stop_mode=clone:stop_duration=1'
   // Let the compositor pull one frame per tick. Expanding a long static hold inside its graph can queue
   // gigabytes of writable copies downstream. A stationary cursor can still be drawn before duplication.
