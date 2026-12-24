@@ -95,6 +95,16 @@ For a rehearsal, add `--preset draft` and use separate draft filenames. If your 
 
 If the user requests separate clips, run `record` once per flow, one at a time. Give each MP4 and its summary a unique name.
 
+### Loading flashes
+
+When the current tab navigates, reloads or changes routes in a single-page app, Chromium can briefly show a blank white or black screen. Traceframe holds the last visible picture through that gap in the MP4. The next page appears at its original time. The cursor, captions and audio continue normally.
+
+The whole gap must last at most one second, with a distinct picture on each side. It can overlap the navigation or start within a second afterwards. Traceframe checks the original pixels, so text, spinners and loading skeletons stay visible. The first load of a new tab is outside this check.
+
+The [take summary](cli-and-api.md#the-recording-summary) lists the intervals in `hiddenFlashes`, split by color if the blank changes from white to black or vice versa. Black includes Chromium’s dark-mode background.
+
+To demonstrate loading behavior or an intentional blank transition, use `--keep-loading-flashes` or set `keepLoadingFlashes: true` in the recording or scene settings. The raw capture always keeps the original frames. Use `--retake` to apply the feature to a previously recorded scene.
+
 ### Cursor and click effects
 
 For a walkthrough people will watch in a small player, try adding `--adaptive-cursor --hide-idle-cursor --click-sound` to `record`. All three are optional and work independently, with or without [automatic zoom](#automatic-zoom).

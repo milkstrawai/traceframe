@@ -68,6 +68,9 @@ test('automatic zoom is opt-in for either recording API', () => {
 
 test('capture quality and diagnostics are explicit settings for both recording APIs', () => {
   for (const configure of [(options) => createConfig({ ...base, ...options }), (options) => createPageConfig({ page, ...options })]) {
+    assert.equal(configure({}).keepLoadingFlashes, false)
+    assert.equal(configure({ keepLoadingFlashes: true }).keepLoadingFlashes, true)
+    assert.throws(() => configure({ keepLoadingFlashes: 'false' }), { code: 'INVALID_CONFIG' })
     assert.equal(configure({}).captureQuality, 85)
     assert.equal(configure({}).captureDiagnostics, false)
     assert.equal(configure({ captureQuality: 80, captureDiagnostics: true }).captureQuality, 80)

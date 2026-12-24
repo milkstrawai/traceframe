@@ -52,6 +52,7 @@ Options:
   --encoder-threads <count>    x264 encoder threads (0 selects automatically)
   --capture-quality <1–100>    JPEG frame quality (default: 85); higher keeps more detail
   --auto-zoom                  Zoom in on clicks when the action fits in view
+  --keep-loading-flashes       Keep brief white or black screens during navigation
   --adaptive-cursor            Enlarge the pointer in wide shots and ease back during zooms
   --hide-idle-cursor           Fade the pointer out during long pauses
   --click-sound                Add press and release sounds to clicks and drags
@@ -111,9 +112,9 @@ test('parses audio settings and explains incomplete or invalid offsets', async (
   assert.match((await run('record', ...flowArgs, '--audio', 'sound.wav', '--audio-offset', 'never')).stderr, /Audio offset must be a finite number/)
 })
 
-test('parses capture quality as a number and capture diagnostics as a flag', async () => {
+test('parses capture quality, capture diagnostics and loading flash settings', async () => {
   assert.match((await run('record', ...flowArgs, '--capture-quality', '101')).stderr, /Capture quality must be an integer/)
-  assert.match((await run('record', '--url', 'file:///tmp/page.html', '--flow', 'missing-flow.mjs', '--capture-quality', '80', '--capture-diagnostics')).stderr, /Could not load flow/)
+  assert.match((await run('record', '--url', 'file:///tmp/page.html', '--flow', 'missing-flow.mjs', '--capture-quality', '80', '--capture-diagnostics', '--keep-loading-flashes')).stderr, /Could not load flow/)
 })
 
 test('parses GPU mode as a string option', async () => {

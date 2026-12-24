@@ -34,6 +34,7 @@ const OPTIONS = {
   'encoder-threads': { key: 'encoderThreads', type: Number, value: '<count>', help: 'x264 encoder threads (0 selects automatically)' },
   'capture-quality': { key: 'captureQuality', type: Number, value: '<1–100>', help: `JPEG frame quality (default: ${DEFAULTS.captureQuality}); higher keeps more detail` },
   'auto-zoom': { key: 'autoZoom', type: Boolean, help: 'Zoom in on clicks when the action fits in view' },
+  'keep-loading-flashes': { key: 'keepLoadingFlashes', type: Boolean, help: 'Keep brief white or black screens during navigation' },
   'adaptive-cursor': { key: 'adaptiveCursor', type: Boolean, help: 'Enlarge the pointer in wide shots and ease back during zooms' },
   'hide-idle-cursor': { key: 'hideIdleCursor', type: Boolean, help: 'Fade the pointer out during long pauses' },
   'click-sound': { key: 'clickSound', type: Boolean, help: 'Add press and release sounds to clicks and drags' },

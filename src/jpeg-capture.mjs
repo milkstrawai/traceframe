@@ -10,8 +10,8 @@ const MAX_BUFFER_BYTES = 64 * 1024 * 1024
 // same output frame when export resamples to a fixed frame rate.
 const TIMESTAMP_SCALE_NS = 1_000
 
-// `pictures` lists each saved picture that differs from the one before it: its Chromium timestamp in milliseconds, and
-// where its JPEG lies in the file.
+// `pictures` lists each saved picture that differs from the one before it: its source, Chromium timestamp in
+// milliseconds and where its JPEG lies in the file.
 export function createJpegCapture(path, { width, height, fps, onError, onPicture }) {
   const output = createWriteStream(path)
   let error, origin, newest = -Infinity, last, bufferedBytes = 0, draining, closing
@@ -30,7 +30,12 @@ export function createJpegCapture(path, { width, height, fps, onError, onPicture
     if (frame.timestamp < (last?.timestamp ?? origin)) { stats.lateFrames++; return }
     onPicture?.(frame, last)
     const head = cluster(ticks(frame.timestamp - origin), frame.data.length)
-    if (!last?.data.equals(frame.data)) pictures.push({ timestamp: frame.timestamp, offset: position + head.length, length: frame.data.length })
+    if (!last?.data.equals(frame.data)) {
+      pictures.push({ source: frame.source, timestamp: frame.timestamp, offset: position + head.length, length: frame.data.length })
+    } else if (last.source !== frame.source) {
+      // Identical tabs change the source without changing the picture.
+      pictures.at(-1).lastSource = frame.source
+    }
     position += head.length + frame.data.length
     const started = performance.now()
     try {
@@ -77,7 +82,7 @@ export function createJpegCapture(path, { width, height, fps, onError, onPicture
           await flush(true)
           if (error) throw error
           // Preserve a static tail without encoding duplicate pictures live.
-          if (last && stoppedAt > last.timestamp) await write({ data: last.data, timestamp: stoppedAt })
+          if (last && stoppedAt > last.timestamp) await write({ ...last, timestamp: stoppedAt })
           output.end()
           await finished(output)
           if (last) {

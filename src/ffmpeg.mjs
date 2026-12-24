@@ -187,3 +187,11 @@ export function parseFfmpegMajor(output) {
 export function filterComplexFileOption(major) {
   return major >= 7 ? '-/filter_complex' : '-filter_complex_script'
 }
+
+// FFmpeg limits expression depth to 100. A flat chain of additions can exceed
+// that on recordings with many shots or loading flashes.
+export function sum(terms) {
+  if (terms.length === 1) return terms[0]
+  const mid = Math.floor(terms.length / 2)
+  return `(${sum(terms.slice(0, mid))}+${sum(terms.slice(mid))})`
+}
