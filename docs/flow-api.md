@@ -24,6 +24,7 @@ The default function receives a Playwright `page`, an `AbortSignal` named `signa
 | `move({ x, y }, { duration })` | Move to a point inside the viewport. |
 | `hover(locator, { duration })` | Move to an element. |
 | `click(locator, { duration, dwell })` | Move, pause, and click. |
+| `drag(source, destination, { duration, dwell })` | [Drag an element](#dragging) to another element or a viewport point. |
 | `scroll(locator, { block, duration })` | Bring an element into view without moving the pointer. |
 | `switchPage(page)` | Continue in another tab or [popup](recording-flows.md#recording-a-popup) in the same context. Returns the active page. |
 | `wait(seconds)` | Hold the current view while the page keeps running. |
@@ -41,20 +42,24 @@ Use Traceframe’s pointer helpers for visible movement and click pulses. Direct
 - `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
 - A covered click fails with `FLOW_TARGET_OBSCURED`. `hover` doesn’t check for covers. Wait for a dialog to close or [scroll the target clear](recording-flows.md#reveal-a-clipped-target).
 
-To drag with a visible pointer, use `hover()` to reach the item and `move()` while holding the mouse button down. This example moves a task into the Done column. Adapt the locators and drop point (in viewport CSS pixels) to your page.
+### Dragging
+
+Give `drag()` a source locator and either a destination locator or a point in viewport CSS pixels. To move a task to Done and check that the app accepted the drop, use the following pattern.
 
 ```js
-await hover(page.getByTestId('task-42'))
-await page.mouse.down()
-try {
-  await move({ x: 650, y: 200 }, { duration: 1.5 })
-} finally {
-  await page.mouse.up()
+export default async function ({ page, drag }) {
+  const task = page.getByTestId('task-42')
+  const done = page.getByTestId('done')
+  await drag(task, done, { duration: 1.2 })
+  await done.getByTestId('task-42').waitFor()
 }
-await page.getByTestId('done').getByTestId('task-42').waitFor()
 ```
 
-The drag has no click pulse. With native HTML drag and drop, the pointer may move while the item stays in place until you drop it.
+For a precise drop, use `await drag(task, { x: 650, y: 200 })`. Traceframe moves to the source, waits for `dwell` (default 0.25 seconds), presses, moves to the destination over `duration` (default 0.8 seconds), then releases. The camera stays wide. With [click sounds](recording-flows.md#cursor-and-click-effects) enabled, you hear the grab and the drop. A drag draws no click pulse. Traceframe suppresses the browser’s mouse click on release, even when a card captures a drag by its handle.
+
+Keep both ends in view. Traceframe aims at the destination’s center before pressing and uses that point throughout the drag. For a tall column whose center is off screen, pass a visible point instead. It won’t scroll while holding the button. In native HTML drag and drop, the item may stay in place until you drop it.
+
+If a native drag is interrupted, Traceframe presses Escape before releasing the button to cancel the drop. Custom drag handlers can still apply changes on release.
 
 ### Scrolling
 
@@ -77,7 +82,7 @@ When an explicit `scroll()` stalls or receives too few frames, Traceframe warns 
 | Limit | Value |
 | --- | --- |
 | Default function, including speech and waits | 120 seconds. Raise with `--flow-timeout 300` or `flowTimeout: 300`. Playwright’s own timeouts still apply. |
-| Pointer events per flow | 100 moves and 100 clicks. Clicks and hover cues count toward the move limit when they move the pointer. |
+| Pointer events per flow | 100 moves and 100 clicks. A drag uses one move plus the approach if needed. Clicks and hover cues also count when they move the pointer. |
 | Individual `duration`, `dwell`, or `wait` | Up to 30 seconds. Zero is valid for dwell, wait, and scroll duration. |
 
 Call `mark('reply visible')` when the result appears. The summary records `{ name, at }` in call order, with `at` in seconds from the first frame. Names must be nonempty. Repeated names are allowed, but a [cut](cli-and-api.md#cut-waits-and-hold-the-result) needs a unique name. Marks stop when the flow returns, throws, settles asynchronously, or is cancelled. To create MP4 chapters, use [scenes](cli-and-api.md#scenes).
@@ -182,7 +187,7 @@ With voice enabled, check `lineCount` and `lines`. An exported spoken line adds 
 | `overrun` | Seconds the `during` action or last finishing cue ran past the end of speech, or zero. A positive value triggers a warning. |
 | `pageUnchanged` | `true` if an action produced no detected picture change from its first press through one second after both speech and action finished. Without a press, the check starts at the first cue or the start of the `during` action. |
 
-A pointer or scroll helper without a click skips this last check, even if the action also pressed keys. A blinking caret, an animation, or the next action can hide a missed step. Wait for results **before** describing them. A `during` callback that only checks an existing result can trigger a warning.
+A pointer or scroll helper without a click or drag skips this last check, even if the action also pressed keys. A blinking caret, an animation, or the next action can hide a missed step. Wait for results **before** describing them. A `during` callback that only checks an existing result can trigger a warning.
 
 Warnings number lines within the take. [Review](cli-and-api.md#review-a-video) and [cue replay](recording-flows.md#review-a-narration-cue-or-transition) number them across the finished movie.
 

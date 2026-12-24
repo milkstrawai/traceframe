@@ -398,10 +398,44 @@ test('click sound alone adds an AAC track only for helper presses', async () => 
   })
 })
 
-test('taps land on the press, scale independently and keep stereo and narration in sync', async () => {
+test('a drag alone plays both sounds, including a final drop with no post-roll', async () => {
+  await withMedia(async ({ directory }) => {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({ viewport })
+      await page.setContent(`<button onpointerdown="window.pressed = Date.now()">Drag</button>
+        <script>window.onpointerup = () => {
+          window.released = Date.now()
+          requestAnimationFrame(() => document.body.style.background = 'black')
+        }</script>`)
+      const take = await recordPage({
+        page, output: join(directory, 'drag.mp4'), clickSound: true, autoZoom: true, hideIdleCursor: true, postRoll: 0,
+        flow: ({ drag }) => drag(page.getByRole('button'), { x: 200, y: 160 }, { duration: 0.4 }),
+      })
+      assert.equal(take.audio, true)
+      assert.equal(take.dragCount, 1)
+      assert.equal(take.clickCount, 0)
+      assert.deepEqual(take.zooms, [])
+      const [down, up] = (await page.evaluate(() => [window.pressed, window.released])).map(t => (t - take.startedAt) / 1000)
+      assert.ok(up - down >= 0.55)
+      const { samples } = await inspect(take.output)
+      assert.ok(rms(samples, 0, down - 0.06, down + 0.06) > 0.01)
+      assert.ok(rms(samples, 0, down + 0.1, up - 0.1) < 0.001)
+      assert.ok(rms(samples, 0, up - 0.06, Math.min(up + 0.04, take.duration)) > 0.008)
+      const { stdout: frames } = await runCommand('ffmpeg', ['-v', 'error', '-i', take.output, '-vf', 'scale=2:2',
+        '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+      assert.ok(frames[0] > 200 && frames.at(-1) < 40, 'the drop must be visible on the last frame')
+    } finally {
+      await browser.close()
+    }
+  })
+})
+
+test('press and release sounds scale together and keep stereo and narration in sync', async () => {
   await withMedia(async ({ directory, path, rawPath }) => {
     const point = { x: 50, y: 50 }, output = join(directory, 'taps.mp4')
-    const trace = { initialPointer: point, moves: [], clicks: [0.093, 0.802].map(at => ({ at, point })), end: 1.2 }
+    // A slow mousedown handler can delay the last release until after its pulse has ended.
+    const trace = { initialPointer: point, moves: [], drags: [], clicks: [{ at: 0.093, releasedAt: 0.197, point }, { at: 0.802, releasedAt: 1.2, point }], end: 1.2 }
     const ffmpeg = await probeFfmpeg({ audio: true })
     const config = { video: { ...viewport, fps: 30 }, scale: 1, postRoll: 0, output }
     // The external file has a left tone at 0.25 s and a right tone at 0.6 s.
@@ -412,11 +446,13 @@ test('taps land on the press, scale independently and keep stereo and narration 
         ...(clickVolume === 0.5 && { audio: { path, offset: 0 }, narration }) })
       const { samples } = await inspect(output)
       for (const channel of [0, 1]) {
-        for (const { at } of trace.clicks) {
+        for (const { at, releasedAt } of trace.clicks) {
           assert.ok(rms(samples, channel, at - 0.03, at - 0.002) < 0.001)
           const tap = rms(samples, channel, at, at + 0.03)
-          assert.ok(Math.abs(tap / clickVolume - 0.030) < 0.003, `click RMS ${tap} at ${at}`)
+          assert.ok(Math.abs(tap / clickVolume - 0.044) < 0.003, `click RMS ${tap} at ${at}`)
           assert.ok(rms(samples, channel, at + 0.05, at + 0.09) < 0.001)
+          const release = rms(samples, channel, releasedAt, releasedAt + 0.03)
+          assert.ok(Math.abs(release / clickVolume - 0.028) < 0.003, `release RMS ${release} at ${releasedAt}`)
         }
         if (clickVolume === 0.5) {
           const start = channel ? 0.6 : 0.25

@@ -170,7 +170,7 @@ function keepsPointerVisible(zoom, moves, viewport, labels, fps) {
       const t = frame / fps
       const move = moves.findLast(m => m.at <= t)
       const point = move
-        ? easePoint(move.from, move.to, Math.min((t - move.at) / move.duration, move.progress ?? 1))
+        ? easePoint(move.from, move.to, Math.min((t - move.at) / move.duration, move.progress ?? 1), move.drag)
         : moves[0].from
       const u = Math.max(0, (frame - start) / (end - start))
       const weight = u * u * (pan ? 3 - 2 * u : (19 - 2 * u) / (1 + 16 * u * u))

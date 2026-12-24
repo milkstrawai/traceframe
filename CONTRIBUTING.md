@@ -43,7 +43,9 @@ The result is `examples/sample-video/.traceframe/sample.mp4`, about 48 seconds a
 
 To replace the README video, review the recording and attach the approved MP4 to the public pull request description. Put the generated attachment URL on its own line in the README. Before merging, check that the video plays while signed out of GitHub.
 
-The cursor, click pulse, sample icons and synthesized click sound are original work under the repository’s MIT license. `src/assets/click.pcm` is a 58 ms mono tap at 48 kHz, signed 16-bit little-endian, peaking at −12 dBFS. The fixture and sample pages use [Inter](https://github.com/rsms/inter) under the [SIL Open Font License](examples/fonts/OFL.txt).
+The cursor, click pulse and sample icons are original work under the repository’s MIT license. The fixture and sample pages use [Inter](https://github.com/rsms/inter) under the [SIL Open Font License](examples/fonts/OFL.txt).
+
+The press and release sounds in `src/assets/click.pcm` and `src/assets/release.pcm` are trimmed, filtered and level-adjusted excerpts of [MacBook Pro trackpad (48/24) by neilraouf](https://freesound.org/people/neilraouf/sounds/467490/) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Both files are 58 ms of mono signed 16-bit little-endian PCM at 48 kHz.
 
 ## Release
 

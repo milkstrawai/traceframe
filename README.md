@@ -102,7 +102,7 @@ A flow is a short JavaScript file that drives a Playwright page. Traceframe capt
 | --- | --- |
 | Try a narrated example or record my app | [Recording guide](docs/recording-flows.md) |
 | Make the cursor easier to follow, hide it during pauses, or add soft clicks | [Cursor and click effects](docs/recording-flows.md#cursor-and-click-effects) |
-| Script clicks, scrolls, captions, or speech | [Flow API](docs/flow-api.md) |
+| Script clicks, drags, scrolls, captions, or speech | [Flow API](docs/flow-api.md) |
 | Look up flags, scene files, review checks, or JavaScript calls | [Commands and JavaScript API](docs/cli-and-api.md) |
 | Diagnose choppy motion or check GPU use | [Capture quality and performance](docs/performance.md) |
 | Run tests or recreate the demo above | [Contributing](https://github.com/milkstrawai/traceframe/blob/main/CONTRIBUTING.md) |

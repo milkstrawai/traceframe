@@ -3,8 +3,8 @@ import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
-import { CURSOR_HOTSPOT, cursorFades, WIDE_HOTSPOT } from './cursor.mjs'
-import { easeOutCubicExpression } from './easing.mjs'
+import { CURSOR_HOTSPOT, cursorFades, pointerPresses, WIDE_HOTSPOT } from './cursor.mjs'
+import { easeExpression } from './easing.mjs'
 import { STEREO, verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
 import { cursorZoomFilter, overlapsZoom, zoomFilter, zoomFrames } from './zoom.mjs'
 import { TraceframeError } from './errors.mjs'
@@ -23,14 +23,15 @@ const OVERLAY_COLORS = 'out_color_matrix=bt709:out_range=tv'
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
 export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [], zooms }) {
   const { fps } = config.video
-  const outputDuration = Math.max(1 / fps, trace.end + config.postRoll, ...trace.clicks.map((click) => click.at + CLICK.duration))
+  const { filter: filterPath, clicks: clickPath } = runFiles(directory)
+  const presses = config.clickVolume ? pointerPresses(trace) : []
+  const clickVolume = presses.length ? config.clickVolume : 0
+  const soundEnd = clickVolume ? await writeClicks(clickPath, presses) : 0
+  const outputDuration = Math.max(1 / fps, trace.end + config.postRoll, soundEnd, ...trace.clicks.map((click) => click.at + CLICK.duration))
   if (audio && audio.offset >= outputDuration) {
     throw new TraceframeError(`Audio offset ${audio.offset} seconds starts at or after the video's end (${number(outputDuration)} seconds). Reduce its offset.`, { code: 'AUDIO_OUTSIDE_VIDEO' })
   }
-  const { filter: filterPath, clicks: clickPath } = runFiles(directory)
-  const clickVolume = trace.clicks.length ? config.clickVolume : 0
   const hasAudio = Boolean(audio || narration || clickVolume)
-  if (clickVolume) await writeClicks(clickPath, trace.clicks)
   const duck = audio && narration ? await duckUnderVoice(audio, narration, signal) : []
   const fades = config.hideIdleCursor ? cursorFades(trace, narration?.spoken ?? [], outputDuration, zooms) : []
   const { captureGraph, script, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms,
@@ -153,7 +154,7 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
     const end = index + 1 < moves.length ? number(moves[index + 1].at) : undefined
     // Each window excludes its end, so the frame where one move hands over to the next does not draw the cursor twice.
     const enable = end === undefined ? `gte(t,${start})` : `gte(t,${start})*lt(t,${end})`
-    const eased = easeOutCubicExpression(`clip((t-${start})/${number(move.duration)},0,${number(move.progress ?? 1)})`)
+    const eased = easeExpression(`clip((t-${start})/${number(move.duration)},0,${number(move.progress ?? 1)})`, move.drag)
     const x = `${coordinate(move.from.x, tip.x)}+${number((move.to.x - move.from.x) * scale)}*${eased}`
     const y = `${coordinate(move.from.y, tip.y)}+${number((move.to.y - move.from.y) * scale)}*${eased}`
     filters.push(`[cursorVideo${index}][cursor${index + 1}]overlay=x='${evenExpression(x)}':y='${evenExpression(y)}':${overlay}:enable='${enable}'[cursorVideo${index + 1}]`)
@@ -171,13 +172,19 @@ function quoteFilterValue(value) {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 
-// One sparse 48 kHz mono track. Write only the 58 ms taps, even for long
-// pauses. A helper press holds the button for at least 100 ms.
-async function writeClicks(path, clicks) {
-  const tap = await readFile(join(ASSETS, 'click.pcm'))
+// Write the two short sounds on a sparse mono track, leaving even long drags silent
+// in between. A rapid second press can cut short the tail of the previous release.
+async function writeClicks(path, presses) {
+  const down = await readFile(join(ASSETS, 'click.pcm'))
+  const up = await readFile(join(ASSETS, 'release.pcm'))
   const track = await open(path, 'w')
+  const sample = t => Math.max(0, Math.round(t * 48000))
   try {
-    for (const { at } of clicks) await track.write(tap, 0, tap.length, Math.max(0, Math.round(at * 48000)) * 2)
+    for (const { at, releasedAt } of presses) {
+      await track.write(down, 0, down.length, sample(at) * 2)
+      await track.write(up, 0, up.length, sample(releasedAt) * 2)
+    }
+    return (sample(presses.at(-1).releasedAt) + up.length / 2) / 48000
   } finally {
     await track.close()
   }
@@ -199,9 +206,9 @@ function audioFilters(input, audio, narration, duck, clickVolume) {
   if (narration) tracks.push(`[${input.narration}:a:0]${place(0)}${stereo},apad`)
   if (clickVolume) tracks.push(`[${input.clicks}:a:0]volume=${clickVolume}${stereo},apad`)
   if (tracks.length === 1) return [tracks[0] + '[finalAudio]']
-  // Keep each track's level. External audio can already be at full scale
-  // when a tap lands. Trim the limiter's 5 ms lookahead as for narration.
-  const limit = clickVolume && audio ? ',alimiter=limit=0.97:attack=5:release=50:level=0,atrim=start_sample=239,asetpts=PTS-STARTPTS' : ''
+  // Keep each track's level. A loud click can coincide with a peak in speech or external audio.
+  // Trim the limiter's 5 ms lookahead as for narration.
+  const limit = clickVolume ? ',alimiter=limit=0.97:attack=5:release=50:level=0,atrim=start_sample=239,asetpts=PTS-STARTPTS' : ''
   const names = tracks.map((_, i) => `[track${i}]`)
   return [...tracks.map((track, i) => track + names[i]), `${names.join('')}amix=inputs=${tracks.length}:normalize=0${limit}[finalAudio]`]
 }

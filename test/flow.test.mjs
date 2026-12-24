@@ -143,6 +143,20 @@ test('stops at the click limit', async () => {
   await assert.rejects(api.click(target(page)), { code: 'FLOW_LIMIT' })
 })
 
+test('drag refuses invalid arguments and an exhausted move budget before pressing', async () => {
+  const { api, page, trace } = setup()
+  const source = target(page), point = { x: 350, y: 200 }
+  await assert.rejects(api.drag(point, source), { code: 'INVALID_FLOW' })
+  await assert.rejects(api.drag(source, point, { duration: 0 }), { code: 'INVALID_FLOW' })
+  await api.hover(source, { duration: 0.01 })
+  for (const to of [{ x: null, y: 20 }, { x: 400, y: 10 }, { x: 20, y: 300 }]) {
+    await assert.rejects(api.drag(source, to, { dwell: 0 }), { code: 'INVALID_FLOW' })
+  }
+  trace.moves.push(...Array(99).fill({}))
+  await assert.rejects(api.drag(source, point, { dwell: 0 }), { code: 'FLOW_LIMIT' })
+  assert.equal(page.mouse.downAt, undefined)
+})
+
 test('holds the mouse button down briefly like a person', async () => {
   const { api, page } = setup()
   await api.click(target(page), { duration: 0.01, dwell: 0 })

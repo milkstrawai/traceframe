@@ -101,7 +101,7 @@ For a walkthrough people will watch in a small player, try adding `--adaptive-cu
 
 - **Adaptive cursor** makes the arrow 40% larger in a wide shot. As the camera moves in, it gradually removes the extra enlargement. At 1.4× zoom and above, you see the usual zoomed cursor. The tip stays on the same point.
 - **Hide idle cursor** fades the arrow out after two seconds of inactivity. If you point at something during or just before a spoken line, the two seconds start when the line ends. The arrow stays visible while waiting to press and skips short gaps. It returns in time for the next move, click or zoom. The page can still show a tooltip or hover style.
-- **Click sound** adds a short tap when the click pulse starts, including clicks timed to a spoken word. Try `--click-volume 0.5` for a quieter tap. With external audio, Traceframe limits loud peaks in the mix to prevent clipping. A take without clicks gets no extra audio track.
+- **Click sound** adds a tap on press and a softer sound on release, including for word-timed clicks. On a [drag](flow-api.md#dragging), the second sound plays when the item drops. Try `--click-volume 0.5` to lower both sounds. Traceframe limits peaks when mixing with narration or external audio. A take without clicks or drags gets no extra audio track.
 
 In `record()`, `recordPage()` or a scene manifest’s `defaults` or `record` settings, use the [JavaScript options](cli-and-api.md#record-options).
 
@@ -121,7 +121,7 @@ Nearby clicks share a steady shot when the controls and their results fit togeth
 
 Give the pointer time to travel. A fast jump between distant controls can keep the view wide. With a longer pause, Traceframe can pull back and start a separate close-up, leaving at least 0.6 seconds at full size in between. After a pause, even a dialog’s Close button can get its own close-up. Check what stays in frame as the dialog disappears.
 
-The camera stays wide for hovers alone, clicks too early to ease in, and shots that overlap a scroll or page switch. An animation elsewhere on the page can also keep the view wide. Traceframe estimates which details belong together from the page layout. Use a caption’s [`avoid` locator](flow-api.md#captions) for detail it might miss, and check that delayed messages stay visible. Leave zoom off for an overview or to minimize motion.
+The camera stays wide for hovers alone, clicks too early to ease in, and shots that overlap a drag, scroll or page switch. An animation elsewhere on the page can also keep the view wide. Traceframe estimates which details belong together from the page layout. Use a caption’s [`avoid` locator](flow-api.md#captions) for detail it might miss, and check that delayed messages stay visible. Leave zoom off for an overview or to minimize motion.
 
 For scene cuts, check `zooms` in the [take summary](cli-and-api.md#the-recording-summary). For takes recorded by `scenes`, look for `summary.json` beside the `take.mp4` listed in `chapters[].take`. Place both ends of a cut outside those intervals so the framing matches across the cut.
 

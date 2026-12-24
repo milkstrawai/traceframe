@@ -108,12 +108,13 @@ async function recordFlow({ config, flow, signal, page }) {
       ...(labels.length && { captions: labels.map(({ text, start, end }) => ({ text, start, end })) }),
       moveCount: trace.moves.length,
       clickCount: trace.clicks.length,
+      dragCount: trace.drags.length,
       ...(config.autoZoom && { zooms: zooms.map(({ start, end }) => ({ start, end: Math.min(end, duration) })) }),
       ...(narration ? { lineCount: lines.length, lines } : {}),
       graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
       ...(capture.choppyScrolls && { choppyScrolls: capture.choppyScrolls }),
       runDirectory: config.runDirectory,
-      ...(audio || narrated.audio || (config.clickVolume && trace.clicks.length) ? { audio: true } : {}),
+      ...(audio || narrated.audio || (config.clickVolume && (trace.clicks.length || trace.drags.length)) ? { audio: true } : {}),
       ...(capture.captureStats ? { captureStats: capture.captureStats } : {}),
     }
   } catch (error) {

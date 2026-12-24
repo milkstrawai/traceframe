@@ -36,7 +36,7 @@ const OPTIONS = {
   'auto-zoom': { key: 'autoZoom', type: Boolean, help: 'Zoom in on clicks when the action fits in view' },
   'adaptive-cursor': { key: 'adaptiveCursor', type: Boolean, help: 'Enlarge the pointer in wide shots and ease back during zooms' },
   'hide-idle-cursor': { key: 'hideIdleCursor', type: Boolean, help: 'Fade the pointer out during long pauses' },
-  'click-sound': { key: 'clickSound', type: Boolean, help: 'Add a soft tap at each click pulse' },
+  'click-sound': { key: 'clickSound', type: Boolean, help: 'Add press and release sounds to clicks and drags' },
   'click-volume': { key: 'clickVolume', type: Number, value: '<0–2>', help: 'Volume multiplier for --click-sound (default: 1)' },
   'capture-diagnostics': { key: 'captureDiagnostics', type: Boolean, help: 'Include frame delivery cadence and gaps in the JSON summary' },
   'post-roll': { key: 'postRoll', type: Number, value: '<seconds>', help: `Tail after the flow (default: ${DEFAULTS.postRoll})` },
@@ -67,8 +67,8 @@ ${OPTION_HELP.join('\n')}
 The flow module must export a default function. It may also export
 ready({ page, signal }) to establish state before capture and initialPointer
 { x, y } to set where the cursor starts.
-The flow helpers are move(), hover(), click(), scroll(), switchPage(), mark(),
-wait(), caption(), and say().
+The flow helpers are move(), hover(), click(), drag(), scroll(), switchPage(),
+mark(), wait(), caption(), and say().
 Export voice = true to speak and caption each say() line. Voice needs
 phonon-tts beside Traceframe, not in your project: run
 \`npx -p traceframe -p phonon-tts@${PHONON_VERSION} traceframe record ...\`, or

@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { captionSubject, renderLabels } from './captions.mjs'
 import { runFiles } from './config.mjs'
+import { pointerPresses } from './cursor.mjs'
 import { TraceframeError } from './errors.mjs'
 import { runCommand } from './ffmpeg.mjs'
 import { DWELL_SECONDS, MOVE_SECONDS, secondsSince } from './flow.mjs'
@@ -224,7 +225,7 @@ async function writeNarration(track, rate, path, signal) {
 
 // When a line's action left the page as it was: no new picture from its first press, or from its first action if it pressed
 // nothing, until SETTLE seconds after the line and its action end. A line whose action used a pointer or scroll helper
-// but clicked nothing is not judged, since pointing at something need not change the page; Traceframe cannot see key
+// but pressed nothing is not judged, since pointing at something need not change the page; Traceframe cannot see key
 // presses. Presses and pointer use count while the action runs; the first picture, from before anything happened,
 // never counts.
 function unchangedPage(line, end, trace, pictures) {
@@ -232,7 +233,7 @@ function unchangedPage(line, end, trace, pictures) {
   const actionEnd = Math.max(line.actionEndedAt ?? -Infinity, line.click?.at ?? -Infinity)
   const actionStart = line.firstCueAt ?? line.calledAt
   const during = ({ at }) => at >= actionStart && at <= actionEnd
-  const pressed = trace.clicks.find(during)
+  const pressed = pointerPresses(trace).find(during)
   if (!pressed && trace.targets.some(during)) return undefined
   const from = pressed?.at ?? actionStart, until = Math.max(end, actionEnd) + SETTLE
   return pictures.some(({ at }, index) => index > 0 && at > from && at <= until) ? undefined : { from, until }

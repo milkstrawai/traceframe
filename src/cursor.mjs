@@ -9,12 +9,32 @@ export const WIDE_CURSOR = 1.4
 // hidden for at least half a second before it needs to move or press again.
 const IDLE = 2, FADE_OUT = 0.25, FADE_IN = 0.2, HIDDEN = 0.5
 
+// Both gestures can change the page and play sounds. Only clicks have a pulse or a zoom.
+export function pointerPresses({ clicks, drags }) {
+  return clicks.concat(drags).sort((a, b) => a.at - b.at)
+}
+
+// Match the middle of the stroke to the first picture after Chromium handled each move.
+// At 30 FPS two samples can share a frame. FFmpeg keeps the later sample, giving
+// the earlier start time. Ignore late paints (some native drops never show a moving item).
+export function alignDrags(moves, pictures, fps) {
+  for (const move of moves) {
+    if (!move.drag) continue
+    const start = Math.min(...move.samples.map(({ at, progress }) => {
+      const paint = pictures.find(p => p.at >= at)
+      return paint ? Math.round(paint.at * fps) / fps - progress * move.duration : Infinity
+    }))
+    if (Math.abs(start - move.at) <= 1 / 30) move.at = start
+  }
+}
+
 export function cursorFades(trace, spoken, duration, zooms = []) {
   // A hover can point to the same control without moving the mouse.
   const actions = [
-    ...trace.moves.map(m => ({ at: m.at, end: m.at + m.duration * (m.progress ?? 1) })),
+    ...trace.moves.filter(m => !m.drag).map(m => ({ at: m.at, end: m.at + m.duration * (m.progress ?? 1) })),
     ...trace.targets.filter(target => target.stationary),
     ...trace.clicks.map(c => ({ at: c.dwellAt, end: c.at, press: true })),
+    ...trace.drags.map(d => ({ at: d.dwellAt, end: d.releasedAt, press: true })),
   ].sort((a, b) => a.at - b.at)
   const filters = []
   let activeUntil = 0

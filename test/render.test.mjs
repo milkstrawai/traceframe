@@ -4,9 +4,22 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
+import { alignDrags } from '../src/cursor.mjs'
 import { probeFfmpeg, runCommand } from '../src/ffmpeg.mjs'
 import { createJpegCapture } from '../src/jpeg-capture.mjs'
 import { buildRenderFilters, duckUnderVoice, renderVideo } from '../src/render.mjs'
+
+test('a drag follows the last sample painted on a shared frame and ignores a delayed drop', () => {
+  const move = { at: 1, duration: 1, drag: true, samples: [{ at: 1.49, progress: 0.5 }, { at: 1.51, progress: 0.52 }] }
+  const pictures = [{ at: 1.493 }, { at: 1.514 }]
+  const [at30, at60, late] = [{ ...move }, { ...move }, { ...move }]
+  alignDrags([at30], pictures, 30)
+  alignDrags([at60], pictures, 60)
+  alignDrags([late], [{ at: 2 }], 30)
+  assert.equal(at30.at, 0.98)
+  assert.ok(Math.abs(at60.at - 1) < 0.004)
+  assert.equal(late.at, 1)
+})
 
 test('draws one cursor segment per move and one pulse per click', () => {
   const trace = { initialPointer: { x: 10, y: 20 }, moves: [], clicks: [] }
@@ -358,7 +371,7 @@ test('idle fades animate a still frame, come back before a repeated press and st
   await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=white:s=160x120:r=1:d=14', '-c:v', 'mjpeg', rawPath])
   await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=d=10', path])
   const point = { x: 80, y: 60 }
-  const trace = { initialPointer: point, moves: [], targets: [], clicks: [], end: 14 }
+  const trace = { initialPointer: point, moves: [], targets: [], clicks: [], drags: [], end: 14 }
   const config = { video: { width, height, fps }, scale: 1, postRoll: 0, output, hideIdleCursor: true }
   const ffmpeg = await probeFfmpeg({ audio: true, autoZoom: true })
   async function darkness(time) {
@@ -395,9 +408,13 @@ test('idle fades animate a still frame, come back before a repeated press and st
 
   // The target is known before scrolling it into view. Only the move should wake the pointer.
   trace.targets = [{ at: 3.5, box }]
-  trace.moves = [{ at: 4.5, duration: 0.5, from: point, to: { x: 140, y: 60 } }]
+  trace.moves = [{ at: 4.5, duration: 0.5, from: point, to: { x: 90, y: 60 } },
+    { at: 9, duration: 0.5, from: { x: 90, y: 60 }, to: point, drag: true }]
   trace.clicks = []
-  await renderVideo({ rawPath, directory, ffmpeg, trace, config })
+  trace.drags = [{ dwellAt: 5, at: 8.9, releasedAt: 9.6 }]
+  await renderVideo({ rawPath, directory, ffmpeg, trace, config, narration: { path, spoken: [{ start: 9.7, end: 12 }] } })
   assert.ok(await darkness(4) < 15)
   assert.ok(await darkness(4.5) > 230)
+  assert.ok(await darkness(8) > 230, 'stay visible while waiting to drag')
+  assert.ok(await darkness(13) < 15, 'a separate line after a drop does not keep the pointer visible')
 })

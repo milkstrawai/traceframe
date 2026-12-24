@@ -46,7 +46,7 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--auto-zoom` | `autoZoom` | [Zoom in on clicks](recording-flows.md#automatic-zoom) during export. Off by default. |
 | `--adaptive-cursor` | `adaptiveCursor` | [Enlarge the pointer](recording-flows.md#cursor-and-click-effects) by up to 40% in wide shots. Off by default. |
 | `--hide-idle-cursor` | `hideIdleCursor` | Fade the pointer out during long pauses. Off by default. |
-| `--click-sound` | `clickSound` | Add a soft tap at each [helper click](flow-api.md#pointer). Off by default. |
+| `--click-sound` | `clickSound` | Add press and release sounds to [clicks and drags](flow-api.md#pointer). Off by default. |
 | `--click-volume <0–2>` | `clickVolume` | Gain for enabled click sounds. Defaults to 1. Use 0.5 for half the amplitude or 0 to mute. |
 | `--capture-diagnostics` | `captureDiagnostics` | Include [`captureStats`](performance.md#capture-diagnostics) in the summary. |
 | `--progress` | `onProgress` | [Progress events](#progress) on stderr or a synchronous callback. |
@@ -95,7 +95,7 @@ Cancellation skips the failure report. Invalid settings, flow loading errors, an
 | `crf`, `encoderPreset` | x264 export settings. |
 | `startedAt` | First frame’s timestamp in epoch milliseconds. Cue times are seconds from this frame. |
 | `marks` | Named [timestamps](flow-api.md#timing-and-limits) as `{ name, at }`. |
-| `moveCount`, `clickCount` | Recorded pointer moves and clicks. |
+| `moveCount`, `clickCount`, `dragCount` | Recorded pointer moves, clicks and drags. A drag counts as one or two moves and zero clicks. |
 | `zooms` | With automatic zoom enabled, each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
 | `captions` | Silent captions, when present, as `{ text, start, end }`. |
 | `lineCount`, `lines` | With voice enabled, the number and timing of [spoken lines](flow-api.md#spoken-lines-in-the-summary). |

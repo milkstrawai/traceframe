@@ -44,14 +44,14 @@ function voiceSettings(voice) {
   throw new TraceframeError('Flow voice must be true, false or { captions: true | false }.', { code: 'INVALID_FLOW' })
 }
 
-// The pointer timeline that render.mjs draws. Flow helpers add moves ({ at, duration, from, to, progress }) and clicks
-// ({ dwellAt, at, point } with optional context geometry for zoom), and the capture sets `end` when the flow returns.
+// The pointer timeline that render.mjs draws. Clicks and drags both record dwellAt, at (press) and releasedAt.
+// Only clicks have a pulse point and optional context geometry for zoom.
 // Times are seconds from `clock`, the epoch milliseconds of the first video frame.
 // Targets ({ at, box }) are the elements captions keep clear of. A stationary target
 // is already under the pointer. A target without a box ends the one before.
-// Transitions ({ start, end }) mark scrolls and page switches, when the camera should stay wide.
+// Transitions ({ start, end }) mark scrolls, page switches and drags, when the camera should stay wide.
 export function createTrace(initialPointer) {
-  return { initialPointer, moves: [], clicks: [], targets: [], marks: [], transitions: [] }
+  return { initialPointer, moves: [], clicks: [], drags: [], targets: [], marks: [], transitions: [] }
 }
 
 export function secondsSince(clock) {
@@ -63,28 +63,38 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
-  const movePointer = async (point, duration, moveSignal = signal) => {
+  const movePointer = async (point, duration, { signal: moveSignal = signal, drag = false } = {}) => {
     moveSignal?.throwIfAborted()
     const from = pointer
     const to = { x: point.x, y: point.y }
-    const move = { at: secondsSince(clock), duration, from, to, progress: 0 }
+    const move = { at: secondsSince(clock), duration, from, to, progress: 0, ...(drag && { drag, samples: [] }) }
 
     // Each sample follows the clock, so a late sample skips ahead instead of slowing the move down.
     const total = duration * 1000
     const startedAt = performance.now()
     let elapsed = 0
     while (elapsed < total) {
-      await delay(Math.min(MOVE_SAMPLE_MS, total - elapsed), undefined, { signal: moveSignal })
+      // A dragged item moves on the page itself. Aim for a move every frame, including
+      // the time Chromium spent dispatching the previous one.
+      const wait = drag ? Math.min(elapsed + 1000 / 60, total) - (performance.now() - startedAt)
+        : Math.min(MOVE_SAMPLE_MS, total - elapsed)
+      if (wait > 0) await delay(wait, undefined, { signal: moveSignal })
       moveSignal?.throwIfAborted()
       if (elapsed === 0) {
         assertBelowLimit(trace.moves, LIMITS.maxMoves, 'move')
+        // Start drawing the drag when we send the first movement, just before the page paints it.
+        if (drag) move.at = secondsSince(clock)
         trace.moves.push(move)
       }
       elapsed = Math.min(total, performance.now() - startedAt)
       // On cancellation, stop the original curve at the last sample sent to the browser.
       move.progress = elapsed / total
-      pointer = elapsed === total ? to : easePoint(from, to, move.progress)
+      pointer = elapsed === total ? to : easePoint(from, to, move.progress, drag)
       await page.mouse.move(pointer.x, pointer.y)
+      // Record two consecutive samples at peak speed to line up the cursor with the captured item.
+      if (drag && move.progress >= 0.5 && move.samples.length < 2) {
+        move.samples.push({ at: secondsSince(clock), progress: move.progress })
+      }
     }
   }
 
@@ -112,7 +122,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     }
     // A word cue can leave less than a full move after locating or revealing the target.
     const travel = arriveAt === undefined ? seconds : Math.min(seconds, Math.max(MOVE_SAMPLE_MS / 1000, arriveAt - secondsSince(clock)))
-    await movePointer(point, travel, moveSignal)
+    await movePointer(point, travel, { signal: moveSignal })
     const after = await locator.boundingBox({ signal: moveSignal })
     if (!after || !pointInsideBox(point, after)) {
       throw new TraceframeError(`${locator} moved while the pointer was arriving.`, { code: 'FLOW_TARGET_MOVED' })
@@ -121,48 +131,91 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     return point
   }
 
-  // click(), which say() also uses with `line`: it waits for `line.beforePress` after the dwell, does not press once
-  // `line.signal` aborts, and returns when it pressed.
-  const press = withHandles(async (handles, locator, options = {}, line = {}) => {
-    assertBelowLimit(trace.clicks, LIMITS.maxClicks, 'click')
-    const dwell = durationSeconds(options.dwell ?? DWELL_SECONDS, 'click dwell', { allowZero: true })
+  // Reject bad arguments before approaching the source. That approach can scroll the page,
+  // so measure a destination locator only once the pointer is ready to press.
+  function dragDestination(to) {
+    if (typeof to?.elementHandle === 'function') {
+      checkPage(to)
+      return { locator: to }
+    }
+    const { x, y } = to ?? {}
+    if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x < viewport.width && y < viewport.height) {
+      return { point: { x, y } }
+    }
+    throw new TraceframeError('drag requires a destination locator or an { x, y } point inside the viewport.', { code: 'INVALID_FLOW' })
+  }
+
+  async function dropTarget(to, handles) {
+    const target = await findTarget(to, signal, handles)
+    const point = await aimPoint(target)
+    if (!insideViewport(point, viewport)) {
+      throw new TraceframeError('The drop target’s center is outside the viewport. Bring it into view with the source or pass a visible { x, y } point.', { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+    }
+    await assertReceivesPointer(target.element, to, point, handles, false)
+    return { point, box: target.box }
+  }
+
+  async function readyToPress(handles, locator, name, { duration, dwell, to }, line) {
+    const pause = durationSeconds(dwell ?? DWELL_SECONDS, `${name} dwell`, { allowZero: true })
+    const destination = name === 'drag' ? dragDestination(to) : undefined
     async function preparePress() {
-      const point = await moveTo(locator, options.duration, 'click', handles)
+      const point = await moveTo(locator, duration, name, handles)
       const dwellAt = secondsSince(clock)
-      await sleep(dwell * 1000)
-      await line.beforePress?.()
+      await sleep(pause * 1000)
+      await line?.beforePress?.()
       // Hold on to this element: a control may rename or hide itself once it is pressed.
       const element = await locator.elementHandle({ signal })
       handles.push(element)
       await element.waitForElementState('enabled', { signal }).catch((error) => {
         throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
       })
-      const context = await assertReceivesPointer(element, locator, point, handles, autoZoom)
-      return { point, element, context, dwellAt }
+      const drop = destination?.locator ? await dropTarget(destination.locator, handles) : destination
+      const context = await assertReceivesPointer(element, locator, point, handles, autoZoom && !drop)
+      return { point, element, context, dwellAt, drop }
     }
-    const { point, element, context, dwellAt } = await preparePress().catch(error => {
+    return preparePress().catch(error => {
       signal?.throwIfAborted()
-      line.signal?.throwIfAborted()
+      line?.signal?.throwIfAborted()
       if (error.code !== 'FLOW_TARGET_MOVED') throw error
       return preparePress()
     })
+  }
+
+  async function holdButton(action, dragWatcher) {
+    const { mouse } = page
     const at = secondsSince(clock)
     signal?.throwIfAborted()
-    line.signal?.throwIfAborted()
-    await page.mouse.down()
+    await mouse.down()
+    let releasedAt
     try {
       await sleep(PRESS_HOLD_MS)
+      await action()
+    } catch (error) {
+      // Mouse-up commits a native drop. For a pointer-only drag, Escape could close a dialog.
+      if (dragWatcher && await dragWatcher.evaluate(w => w.native()).catch(() => false)) await page.keyboard.press('Escape')
+      throw error
+    } finally {
+      releasedAt = secondsSince(clock)
+      await mouse.up()
+    }
+    return { at, releasedAt }
+  }
+
+  // say() waits for the spoken word after the dwell, and can cancel up to the press.
+  const press = withHandles(async (handles, locator, options = {}, line = {}) => {
+    assertBelowLimit(trace.clicks, LIMITS.maxClicks, 'click')
+    const { point, element, context, dwellAt } = await readyToPress(handles, locator, 'click', options, line)
+    line.signal?.throwIfAborted()
+    const timing = await holdButton(async () => {
       // A press style such as :active { scale: 0.95 } can shrink the target out from under a pointer near its edge.
       // A target that disappears when pressed, such as an option that closes its list, has already taken the press.
       const pressed = await element.boundingBox()
       if (pressed && !pointInsideBox(point, pressed)) {
         throw new TraceframeError(`${locator} moved away from the pointer when pressed. Click nearer its center.`, { code: 'FLOW_TARGET_MOVED' })
       }
-    } finally {
-      await page.mouse.up()
-    }
-    trace.clicks.push({ dwellAt, at, point, ...(context && { context }) })
-    return at
+    })
+    trace.clicks.push({ dwellAt, ...timing, point, ...(context && { context }) })
+    return timing.at
   })
 
   return {
@@ -179,6 +232,33 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     async click(locator, options) {
       await press(locator, options)
     },
+    drag: withHandles(async (handles, from, to, { duration = 0.8, dwell } = {}) => {
+      if (typeof from?.elementHandle !== 'function') {
+        throw new TraceframeError('drag requires a source locator.', { code: 'INVALID_FLOW' })
+      }
+      const seconds = durationSeconds(duration, 'drag duration')
+      const start = secondsSince(clock)
+      const { point, element, dwellAt, drop } = await readyToPress(handles, from, 'drag', { dwell, to })
+      if (point.x === drop.point.x && point.y === drop.point.y) {
+        throw new TraceframeError('The drag source and destination must be different points.', { code: 'INVALID_FLOW' })
+      }
+      assertBelowLimit(trace.moves, LIMITS.maxMoves, 'move')
+      const watcher = await element.evaluateHandle(watchDrag)
+      handles.push(watcher)
+      try {
+        const timing = await holdButton(async () => {
+          trace.targets.push({ at: secondsSince(clock), box: drop.box })
+          await movePointer(drop.point, seconds, { drag: true })
+          await sleep(PRESS_HOLD_MS)
+        }, watcher)
+        trace.drags.push({ dwellAt, ...timing })
+      } finally {
+        await watcher.evaluate(w => w.stop()).catch(() => {})
+      }
+      // Capture the release repaint even when the flow ends here with no post-roll.
+      await sleep(PRESS_HOLD_MS)
+      trace.transitions.push({ start, end: secondsSince(clock) })
+    }),
     async move(point, options = {}) {
       if (!insideViewport(point, viewport)) {
         throw new TraceframeError('move requires an { x, y } point inside the viewport.', { code: 'INVALID_FLOW' })
@@ -239,6 +319,24 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       throw new TraceframeError('say() needs voice: export voice = true from the flow file, or pass voice: true to recordPage.', { code: 'INVALID_FLOW' })
     }),
   }
+}
+
+// Runs in the source frame from just before mouse-down through mouse-up.
+function watchDrag(node) {
+  const view = node.ownerDocument.defaultView
+  const controller = new AbortController()
+  const options = { capture: true, signal: controller.signal }
+  let start
+  view.addEventListener('dragstart', event => { start = event }, options)
+  // Capture can send the release click to a card instead of its handle. Leave scripted clicks alone.
+  // Setting clickCount to zero instead breaks widgets that need mousedown.detail === 1.
+  view.addEventListener('click', event => {
+    if (event.isTrusted && event.pointerType === 'mouse') {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+  }, options)
+  return { native: () => start?.isTrusted && !start.defaultPrevented, stop: () => controller.abort() }
 }
 
 // A helper may outlive a cancelled recording; release its handles when that helper actually settles.
@@ -606,7 +704,7 @@ function findScrolledTarget(locator, signal, handles) {
 async function assertReceivesPointer(element, locator, point, handles, autoZoom) {
   const box = await element.boundingBox()
   if (!box || !pointInsideBox(point, box)) {
-    throw new TraceframeError(`${locator} moved before the click.`, { code: 'FLOW_TARGET_MOVED' })
+    throw new TraceframeError(`${locator} moved before the press.`, { code: 'FLOW_TARGET_MOVED' })
   }
   const hit = await element.evaluate((target, { x, y, autoZoom, box }) => {
     const rect = target.getBoundingClientRect()
@@ -629,7 +727,7 @@ async function assertReceivesPointer(element, locator, point, handles, autoZoom)
     } }
   }, { ...relativePoint(point, box), autoZoom, box })
   if (!hit || !(await framesReceivePointer(element, point, handles))) {
-    throw new TraceframeError(`${locator} is covered at the click point. If a dialog or toast covers it, wait until it closes; if a panel clips it or a sticky header or bar covers it, call scroll() on the target first.`, { code: 'FLOW_TARGET_OBSCURED' })
+    throw new TraceframeError(`${locator} is covered at the pointer location. If a dialog or toast covers it, wait until it closes. If a panel clips it or a sticky header or bar covers it, call scroll() on the target first.`, { code: 'FLOW_TARGET_OBSCURED' })
   }
   return hit.context
 }
