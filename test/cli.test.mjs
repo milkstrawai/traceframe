@@ -52,6 +52,10 @@ Options:
   --encoder-threads <count>    x264 encoder threads (0 selects automatically)
   --capture-quality <1–100>    JPEG frame quality (default: 85); higher keeps more detail
   --auto-zoom                  Zoom in on clicks when the action fits in view
+  --adaptive-cursor            Enlarge the pointer in wide shots and ease back during zooms
+  --hide-idle-cursor           Fade the pointer out during long pauses
+  --click-sound                Add press and release sounds to clicks and drags
+  --click-volume <0–2>         Volume multiplier for --click-sound (default: 1)
   --capture-diagnostics        Include frame delivery cadence and gaps in the JSON summary
   --post-roll <seconds>        Tail after the flow (default: 0.3)
   --ready-timeout <seconds>    Playwright default timeout during navigation and ready() (default: 30)
@@ -65,8 +69,8 @@ Options:
 The flow module must export a default function. It may also export
 ready({ page, signal }) to establish state before capture and initialPointer
 { x, y } to set where the cursor starts.
-The flow helpers are move(), hover(), click(), scroll(), switchPage(), mark(),
-wait(), caption(), and say().
+The flow helpers are move(), hover(), click(), drag(), scroll(), switchPage(),
+mark(), wait(), caption(), and say().
 Export voice = true to speak and caption each say() line. Voice needs
 phonon-tts beside Traceframe, not in your project: run
 \`npx -p traceframe -p phonon-tts@${devDependencies['phonon-tts']} traceframe record ...\`, or

@@ -44,7 +44,7 @@ export async function recordPage(options = {}) {
 
 async function recordFlow({ config, flow, signal, page }) {
   config.onProgress?.({ phase: 'startup' })
-  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice), autoZoom: config.autoZoom, signal }).catch(error => {
+  const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice || config.clickVolume), autoZoom: config.autoZoom, signal }).catch(error => {
     signal?.throwIfAborted()
     throw error
   })
@@ -108,12 +108,13 @@ async function recordFlow({ config, flow, signal, page }) {
       ...(labels.length && { captions: labels.map(({ text, start, end }) => ({ text, start, end })) }),
       moveCount: trace.moves.length,
       clickCount: trace.clicks.length,
+      dragCount: trace.drags.length,
       ...(config.autoZoom && { zooms: zooms.map(({ start, end }) => ({ start, end: Math.min(end, duration) })) }),
       ...(narration ? { lineCount: lines.length, lines } : {}),
       graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
       ...(capture.choppyScrolls && { choppyScrolls: capture.choppyScrolls }),
       runDirectory: config.runDirectory,
-      ...(audio || narrated.audio ? { audio: true } : {}),
+      ...(audio || narrated.audio || (config.clickVolume && (trace.clicks.length || trace.drags.length)) ? { audio: true } : {}),
       ...(capture.captureStats ? { captureStats: capture.captureStats } : {}),
     }
   } catch (error) {

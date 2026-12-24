@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { runFiles } from './config.mjs'
+import { alignDrags } from './cursor.mjs'
 import { TraceframeError } from './errors.mjs'
 import { addDiagnostics, collectPageMessages, retainedFile } from './diagnostics.mjs'
 import { createFlowApi, createTrace, secondsSince } from './flow.mjs'
@@ -184,6 +185,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     const choppy = choppyScrolls(summary.scrolls, { fps: config.video.fps, scale: config.scale })
     // Each new page picture's time in seconds from the first frame, and where it lies in the capture.
     const pictures = capture.pictures.map(({ timestamp, ...picture }) => ({ at: (timestamp - clock) / 1000, ...picture }))
+    alignDrags(trace.moves, pictures, config.video.fps)
     return { rawPath, trace, pictures, startedAt: clock, graphics, ...(choppy.length && { choppyScrolls: choppy }),
       ...(config.captureDiagnostics ? { captureStats: { ...summary, ...capture.stats } } : {}) }
   } catch (error) {

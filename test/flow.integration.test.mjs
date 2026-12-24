@@ -24,6 +24,74 @@ async function withPage(html, run, narration) {
   }
 }
 
+test('drag moves between locators with the button held and completes a native HTML drop', async () => {
+  await withPage(`
+    <div draggable="true" style="margin-left:60px;width:120px;height:60px"
+      ondragstart="event.dataTransfer.setData('text/plain', 'task')">Task</div>
+    <section style="margin:100px;width:200px;height:150px" ondragover="event.preventDefault()"
+      ondrop="event.preventDefault(); this.textContent=event.dataTransfer.getData('text/plain')"></section>
+  `, async ({ api, trace, page }) => {
+    const source = page.getByText('Task'), destination = page.locator('section')
+    await api.drag(source, destination, { duration: 0.25, dwell: 0 })
+    assert.equal(await destination.textContent(), 'task')
+    assert.equal(trace.clicks.length, 0)
+    assert.equal(trace.moves.length, 2)
+    assert.equal(trace.drags.length, 1)
+    const [{ dwellAt, at, releasedAt }] = trace.drags
+    assert.ok(dwellAt <= at && at < trace.moves[1].at && releasedAt >= trace.moves[1].at + 0.25)
+    const [{ start, end }] = trace.transitions
+    assert.ok(start <= trace.moves[0].at && end >= releasedAt)
+  })
+})
+
+test('drag rejects an invalid destination before scrolling to the source', async () => {
+  await withPage('<button style="margin-top:1000px">Task</button>', async ({ api, page, trace }) => {
+    await assert.rejects(api.drag(page.getByRole('button'), { x: -1, y: 10 }), { code: 'INVALID_FLOW' })
+    assert.equal(await page.evaluate(() => scrollY), 0)
+    assert.deepEqual(trace, createTrace(trace.initialPointer))
+  })
+})
+
+test('drag checks the destination before pressing and can drop at a viewport point', async () => {
+  await withPage(`
+    <button style="margin:30px" onclick="this.textContent='clicked'" onpointerdown="this.setPointerCapture(event.pointerId)"
+      onmousedown="this.dataset.presses = event.detail"
+      onpointerup="this.textContent = event.clientX + ',' + event.clientY">Task</button>
+    <div id="covered" style="height:50px;pointer-events:none"></div>
+    <div id="below" style="margin-top:800px">Off screen</div>
+  `, async ({ api, page, trace }) => {
+    const task = page.getByRole('button')
+    const quick = { duration: 0.05, dwell: 0 }
+    await api.hover(task, { duration: 0.02 })
+    await assert.rejects(api.drag(task, page.locator('#below'), quick), { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+    await assert.rejects(api.drag(task, page.locator('#covered'), quick), { code: 'FLOW_TARGET_OBSCURED' })
+    await assert.rejects(api.drag(task, task, quick), { code: 'INVALID_FLOW' })
+    assert.equal(await page.evaluate(() => scrollY), 0)
+    assert.equal(await task.textContent(), 'Task')
+    await api.drag(task, { x: 450, y: 170 }, quick)
+    assert.equal(await task.getAttribute('data-presses'), '1')
+    assert.equal(await task.textContent(), '450,170')
+    assert.equal(trace.moves.length, 2)
+    assert.equal(trace.drags.length, 1)
+    assert.deepEqual(trace.moves.at(-1).to, { x: 450, y: 170 })
+    assert.equal(trace.moves.at(-1).drag, true)
+    await api.click(task, { duration: 0.05, dwell: 0 })
+    assert.equal(await task.textContent(), 'clicked')
+  })
+})
+
+test('dragging a handle does not click the card that captured it or block app actions', async () => {
+  await withPage(`
+    <article onpointerdown="this.setPointerCapture(event.pointerId)" onclick="this.dataset.open = 'yes'"
+      onpointerup="document.querySelector('#save').click()"><button>Move</button></article>
+    <button id="save" onclick="this.textContent = 'Saved'">Save</button>
+  `, async ({ api, page }) => {
+    await api.drag(page.getByText('Move'), { x: 420, y: 280 }, { duration: 0.15, dwell: 0 })
+    assert.equal(await page.locator('article').getAttribute('data-open'), null)
+    assert.equal(await page.locator('#save').textContent(), 'Saved')
+  })
+})
+
 test('zoom measures the row before a click removes it and maps a form label into page coordinates', async () => {
   await withPage(`
     <table style="width:600px"><tr><td>Invoice</td>

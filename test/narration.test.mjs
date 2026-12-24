@@ -342,6 +342,21 @@ test('flags a line whose action left the page unchanged, from its first press un
   assert.deepEqual(warn.mock.calls.map(call => call.arguments[0].match(/line (\d+) ran an action, but the page did not change/)?.[1]), ['1', '4', '8'])
 })
 
+test('a change after a drag counts even if a click follows on the same line', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-drag-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { narration, say, clock } = setup({ clips: { 'Move and confirm.': clip(0, 0.2) } })
+  const trace = createTrace({ x: 0, y: 0 })
+  await say('Move and confirm.', async () => {
+    trace.drags.push({ at: secondsSince(clock) })
+    await delay(50)
+    trace.clicks.push({ at: secondsSince(clock) })
+  })
+  const pictures = [{ at: 0 }, { at: trace.drags[0].at + 0.02 }]
+  const { audio: { spoken } } = await narration.finish({ directory, trace, pictures, captions: false })
+  assert.equal(spoken[0].pageUnchanged, undefined)
+})
+
 test('a page change before the first cue cannot hide a missing animation', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-unchanged-cue-'))
   t.after(() => rm(directory, { recursive: true, force: true }))

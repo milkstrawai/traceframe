@@ -78,6 +78,10 @@ function recordingConfig(options, viewport, defaults) {
   const captureQuality = options.captureQuality ?? DEFAULTS.captureQuality
   check(Number.isInteger(captureQuality) && captureQuality >= 1 && captureQuality <= 100, 'Capture quality must be an integer from 1 to 100.')
   check(options.autoZoom === undefined || typeof options.autoZoom === 'boolean', 'Auto zoom must be a boolean.')
+  check(options.adaptiveCursor === undefined || typeof options.adaptiveCursor === 'boolean', 'Adaptive cursor must be a boolean.')
+  check(options.hideIdleCursor === undefined || typeof options.hideIdleCursor === 'boolean', 'Hide idle cursor must be a boolean.')
+  check(options.clickSound === undefined || typeof options.clickSound === 'boolean', 'Click sound must be a boolean.')
+  check(options.clickVolume === undefined || (Number.isFinite(options.clickVolume) && options.clickVolume >= 0 && options.clickVolume <= 2), 'Click volume must be a number from 0 to 2.')
   check(options.captureDiagnostics === undefined || typeof options.captureDiagnostics === 'boolean', 'Capture diagnostics must be a boolean.')
   check(video.width % 2 === 0 && video.height % 2 === 0, 'At scale 1, the viewport width and height must be even.')
 
@@ -99,6 +103,9 @@ function recordingConfig(options, viewport, defaults) {
     onProgress: options.onProgress,
     ...encoderOptions(options),
     autoZoom: options.autoZoom ?? false,
+    adaptiveCursor: options.adaptiveCursor ?? false,
+    hideIdleCursor: options.hideIdleCursor ?? false,
+    clickVolume: options.clickSound ? options.clickVolume ?? 1 : 0,
     captureQuality,
     captureDiagnostics: options.captureDiagnostics ?? false,
     scale,
@@ -126,6 +133,7 @@ export function runFiles(directory) {
     screenshot: join(directory, 'failure.png'),
     failure: join(directory, 'failure.json'),
     narration: join(directory, 'narration.wav'),
+    clicks: join(directory, 'clicks.pcm'),
   }
 }
 

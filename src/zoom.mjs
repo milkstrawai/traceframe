@@ -1,4 +1,5 @@
 import { easePoint } from './easing.mjs'
+import { WIDE_CURSOR, WIDE_HOTSPOT } from './cursor.mjs'
 import { CELL, changedBounds } from './page-changes.mjs'
 
 // In seconds. Most of the approach happens before the press. Let the last
@@ -169,7 +170,7 @@ function keepsPointerVisible(zoom, moves, viewport, labels, fps) {
       const t = frame / fps
       const move = moves.findLast(m => m.at <= t)
       const point = move
-        ? easePoint(move.from, move.to, Math.min((t - move.at) / move.duration, move.progress ?? 1))
+        ? easePoint(move.from, move.to, Math.min((t - move.at) / move.duration, move.progress ?? 1), move.drag)
         : moves[0].from
       const u = Math.max(0, (frame - start) / (end - start))
       const weight = u * u * (pan ? 3 - 2 * u : (19 - 2 * u) / (1 + 16 * u * u))
@@ -267,10 +268,8 @@ function frameSubjects(subjects, { width, height }, labels) {
   return { x, y, fraction }
 }
 
-// One transform for the whole take. Unlike zoompan's integer crops, perspective
-// interpolates at subpixel positions, so small text doesn't jump on slow moves.
-// Its output counter starts at 1, including frames bypassed by enable.
-export function zoomFilter(zooms, fps) {
+// The perspective filter's output counter starts at 1, including frames bypassed by enable.
+function camera(zooms, fps) {
   const frame = seconds => Math.round(seconds * fps)
   // Ease in magnification, not crop width. A smoothstep with a longer
   // deceleration reaches 95% at the press and stops at both ends.
@@ -290,11 +289,32 @@ export function zoomFilter(zooms, fps) {
       return { ...view, weight: `(${enter}-${exit})` }
     })
   })
-  const scale = sum(views.map(v => `${(1 / v.fraction - 1).toFixed(8)}*${v.weight}`))
+  const scale = `(1+${sum(views.map(v => `${(1 / v.fraction - 1).toFixed(8)}*${v.weight}`))})`
+  return { scale, views }
+}
+
+// One transform for the whole take. Unlike zoompan's integer crops, perspective
+// interpolates at subpixel positions, so small text doesn't jump on slow moves.
+export function zoomFilter(zooms, fps) {
+  const { scale, views } = camera(zooms, fps)
   function corner(axis, size, edge) {
     const offsets = views.map(v => `${((v[axis] + edge * (v.fraction - 1)) / v.fraction).toFixed(8)}*${v.weight}`)
-    return `'${size}*(${edge}+${sum(offsets)}/(1+${scale}))'`
+    return `'${size}*(${edge}+${sum(offsets)}/${scale})'`
   }
+  return perspective(zooms, fps, corner)
+}
+
+// The page zoom also enlarges the cursor. Cancel that enlargement around
+// the tip until the artwork reaches its original size in page coordinates.
+export function cursorZoomFilter(zooms, fps, deviceScale) {
+  const { scale } = camera(zooms, fps)
+  return perspective(zooms, fps, (axis, size, edge) => {
+    const tip = WIDE_HOTSPOT[axis] * deviceScale
+    return `'${tip}+(${edge}*${size}-${tip})*min(${WIDE_CURSOR},${scale})'`
+  })
+}
+
+function perspective(zooms, fps, corner) {
   const corners = [0, 1, 2, 3].map(i => `x${i}=${corner('x', 'W', i % 2)}:y${i}=${corner('y', 'H', Math.floor(i / 2))}`)
   return `perspective=eval=frame:interpolation=cubic:${corners.join(':')}:enable='${zoomFrames(zooms, fps)}'`
 }

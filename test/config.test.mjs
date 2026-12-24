@@ -120,7 +120,7 @@ test('both recording paths normalize external audio with an explicit offset', ()
       assert.throws(() => configure({ audio: invalid }), { code: 'INVALID_CONFIG' })
     }
     assert.throws(() => configure({ output: 'same.mp4', audio: { path: 'same.mp4' } }), /different paths/)
-    for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'failure.png', 'failure.json', 'narration.wav']) {
+    for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'failure.png', 'failure.json', 'narration.wav', 'clicks.pcm']) {
       assert.throws(() => configure({ runDirectory: 'take', audio: { path: `take/${name}` } }), /reserved recording file/)
     }
   }
@@ -128,7 +128,7 @@ test('both recording paths normalize external audio with an explicit offset', ()
 
 test('callback audio cannot use a reserved file in a relative temporary directory', () => {
   // record() checks callback audio against its temporary directory, which is relative when TMPDIR is.
-  for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'failure.png', 'failure.json', 'narration.wav']) {
+  for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'failure.png', 'failure.json', 'narration.wav', 'clicks.pcm']) {
     assert.throws(() => createAudioConfig({ path: `traceframe-take/${name}` }, resolve('video.mp4'), 'traceframe-take'), /reserved recording file/)
   }
 })
@@ -142,5 +142,20 @@ test('both recording APIs validate the x264 quality, speed and thread budget', (
     for (const bad of [{ crf: 52 }, { encoderPreset: 'quick' }, { encoderThreads: -1 }]) {
       assert.throws(() => config(bad), { code: 'INVALID_CONFIG' })
     }
+  }
+})
+
+test('pointer effects are independent and opt-in for both recording APIs', () => {
+  for (const configure of [options => createConfig({ ...base, ...options }), options => createPageConfig({ page, ...options })]) {
+    const defaults = configure({})
+    assert.deepEqual([defaults.adaptiveCursor, defaults.hideIdleCursor, defaults.clickVolume], [false, false, 0])
+    const enabled = configure({ adaptiveCursor: true, hideIdleCursor: true, clickSound: true })
+    assert.deepEqual([enabled.adaptiveCursor, enabled.hideIdleCursor, enabled.clickVolume], [true, true, 1])
+    for (const key of ['adaptiveCursor', 'hideIdleCursor', 'clickSound']) {
+      assert.throws(() => configure({ [key]: 'false' }), { code: 'INVALID_CONFIG' })
+    }
+    assert.equal(configure({ clickVolume: 1 }).clickVolume, 0)
+    for (const clickVolume of [0, 0.5, 2]) assert.equal(configure({ clickSound: true, clickVolume }).clickVolume, clickVolume)
+    for (const clickVolume of [-1, 2.1, '1', NaN, null]) assert.throws(() => configure({ clickVolume }), { code: 'INVALID_CONFIG' })
   }
 })

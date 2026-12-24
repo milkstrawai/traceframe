@@ -143,6 +143,20 @@ test('stops at the click limit', async () => {
   await assert.rejects(api.click(target(page)), { code: 'FLOW_LIMIT' })
 })
 
+test('drag refuses invalid arguments and an exhausted move budget before pressing', async () => {
+  const { api, page, trace } = setup()
+  const source = target(page), point = { x: 350, y: 200 }
+  await assert.rejects(api.drag(point, source), { code: 'INVALID_FLOW' })
+  await assert.rejects(api.drag(source, point, { duration: 0 }), { code: 'INVALID_FLOW' })
+  await api.hover(source, { duration: 0.01 })
+  for (const to of [{ x: null, y: 20 }, { x: 400, y: 10 }, { x: 20, y: 300 }]) {
+    await assert.rejects(api.drag(source, to, { dwell: 0 }), { code: 'INVALID_FLOW' })
+  }
+  trace.moves.push(...Array(99).fill({}))
+  await assert.rejects(api.drag(source, point, { dwell: 0 }), { code: 'FLOW_LIMIT' })
+  assert.equal(page.mouse.downAt, undefined)
+})
+
 test('holds the mouse button down briefly like a person', async () => {
   const { api, page } = setup()
   await api.click(target(page), { duration: 0.01, dwell: 0 })
@@ -160,6 +174,8 @@ test('records each element the pointer sets off for, where it ends up', async ()
   await api.hover(target(page, { arrived }), { duration: 0.01 })
   await api.click(target(page, { start: arrived }), { duration: 0.01, dwell: 0 })
   assert.deepEqual(trace.targets.map((target) => target.box), [arrived, arrived])
+  assert.equal(trace.targets[0].stationary, undefined)
+  assert.equal(trace.targets[1].stationary, true)
   assert.ok(trace.targets[0].at <= trace.moves[0].at && trace.targets[1].at >= trace.targets[0].at)
   // Moving the pointer elsewhere ends the last element's use.
   await api.move({ x: 300, y: 250 }, { duration: 0.01 })
@@ -180,6 +196,7 @@ test('the click that say() uses presses only once its line is ready, and returns
   })
   assert.deepEqual(order, ['ready'])
   assert.equal(at, trace.clicks[0].at)
+  assert.ok(trace.clicks[0].dwellAt <= at - 0.04)
 
   // A line that fails while its target is still being checked stops the press.
   const line = new AbortController()

@@ -91,7 +91,7 @@ function coverage(rect, start, end, trace) {
     if (target?.box && overlaps(rect, grow(target.box, TARGET_MARGIN))) elements.add(target)
     const move = trace.moves.findLast((move) => move.at <= time)
     if (move && time <= move.at + move.duration * (move.progress ?? 1)) {
-      const pointer = easePoint(move.from, move.to, (time - move.at) / move.duration)
+      const pointer = easePoint(move.from, move.to, (time - move.at) / move.duration, move.drag)
       if (overlaps(rect, grow({ ...pointer, ...POINTER_SIZE }, POINTER_MARGIN))) pointerSeconds += STEP
     }
   }

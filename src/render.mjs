@@ -1,16 +1,15 @@
-import { rename, rm, writeFile } from 'node:fs/promises'
+import { open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { randomUUID } from 'node:crypto'
 
 import { runFiles } from './config.mjs'
-import { easeOutCubicExpression } from './easing.mjs'
+import { CURSOR_HOTSPOT, cursorFades, pointerPresses, WIDE_HOTSPOT } from './cursor.mjs'
+import { easeExpression } from './easing.mjs'
 import { STEREO, verifyVideo, runCommand, runEncoder, x264Args } from './ffmpeg.mjs'
-import { overlapsZoom, zoomFilter, zoomFrames } from './zoom.mjs'
+import { cursorZoomFilter, overlapsZoom, zoomFilter, zoomFrames } from './zoom.mjs'
 import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
-// The arrow tip in cursor.svg.
-const CURSOR_HOTSPOT = { x: 6.6, y: 1.6 }
 const CLICK = { duration: 0.24, scaleStart: 0.7, scaleEnd: 1.25 }
 // Under the narration, audio is turned down while a line is spoken, just enough to sit 18 dB below the voice there,
 // fading over 0.2 seconds on either side. Audio already that quiet is left as it is, and nothing is turned up. Lines
@@ -24,30 +23,37 @@ const OVERLAY_COLORS = 'out_color_matrix=bt709:out_range=tv'
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
 export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [], zooms }) {
   const { fps } = config.video
-  const outputDuration = Math.max(1 / fps, trace.end + config.postRoll, ...trace.clicks.map((click) => click.at + CLICK.duration))
+  const { filter: filterPath, clicks: clickPath } = runFiles(directory)
+  const presses = config.clickVolume ? pointerPresses(trace) : []
+  const clickVolume = presses.length ? config.clickVolume : 0
+  const soundEnd = clickVolume ? await writeClicks(clickPath, presses) : 0
+  const outputDuration = Math.max(1 / fps, trace.end + config.postRoll, soundEnd, ...trace.clicks.map((click) => click.at + CLICK.duration))
   if (audio && audio.offset >= outputDuration) {
     throw new TraceframeError(`Audio offset ${audio.offset} seconds starts at or after the video's end (${number(outputDuration)} seconds). Reduce its offset.`, { code: 'AUDIO_OUTSIDE_VIDEO' })
   }
-  const filterPath = runFiles(directory).filter
+  const hasAudio = Boolean(audio || narration || clickVolume)
   const duck = audio && narration ? await duckUnderVoice(audio, narration, signal) : []
-  const { captureGraph, script } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms, overlayEofAction: ffmpeg.overlayEofAction })
+  const fades = config.hideIdleCursor ? cursorFades(trace, narration?.spoken ?? [], outputDuration, zooms) : []
+  const { captureGraph, script, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms,
+    adaptiveCursor: config.adaptiveCursor, fades, clickVolume, overlayEofAction: ffmpeg.overlayEofAction })
   await writeFile(filterPath, script)
   const outputTemp = join(dirname(config.output), `.traceframe-${randomUUID()}.tmp.mp4`)
   const inputs = {
     capture: captureGraph ? ['-f', 'lavfi', '-i', captureGraph] : ['-i', rawPath],
-    cursor: ['-loop', '1', '-framerate', String(fps), '-i', join(ASSETS, `cursor-${config.scale}x.png`)],
+    cursor: ['-loop', '1', '-framerate', String(fps), '-i', join(ASSETS, `cursor-${config.adaptiveCursor ? 'wide-' : ''}${config.scale}x.png`)],
     pulse: ['-loop', '1', '-framerate', String(fps), '-t', String(CLICK.duration + 1 / fps), '-i', join(ASSETS, `click-pulse-${config.scale}x.png`)],
     audio: ['-i', audio?.path],
     narration: ['-i', narration?.path],
+    clicks: ['-f', 's16le', '-ar', '48000', '-ac', '1', '-i', clickPath],
     ...Object.fromEntries(captions.map((caption, index) => [`caption${index}`, ['-loop', '1', '-framerate', String(fps), '-t', String(number(caption.end - caption.start + 1 / fps)), '-i', caption.path]])),
   }
   const args = [
     '-y', '-hide_banner', '-loglevel', 'error',
-    ...Object.keys(inputIndices(trace, audio, narration, captions)).flatMap((name) => inputs[name]),
+    ...inputNames.flatMap(name => inputs[name]),
     ffmpeg.filterComplexFileOption, filterPath,
     '-map', '[final]',
   ]
-  if (audio || narration) args.push('-map', '[finalAudio]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2')
+  if (hasAudio) args.push('-map', '[finalAudio]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2')
   if (captureGraph && ffmpeg.major === 5) {
     // FFmpeg 5's lavfi input loses the source's chroma sample location.
     const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=chroma_location', '-of', 'csv=p=0', rawPath], { signal })
@@ -67,7 +73,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
       signal, duration: outputDuration,
       onProgress: config.onProgress && (seconds => config.onProgress({ phase: 'export', seconds, duration: outputDuration })),
     })
-    const duration = await verifyVideo(outputTemp, config.video, Boolean(audio || narration), signal)
+    const duration = await verifyVideo(outputTemp, config.video, hasAudio, signal)
     if (!(Math.abs(duration - outputDuration) <= 1.5 / fps)) {
       throw new TraceframeError(`The rendered video is ${duration.toFixed(2)} seconds long, but the recording is ${outputDuration.toFixed(2)} seconds.`, { code: 'OUTPUT_MISMATCH' })
     }
@@ -83,10 +89,18 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
 // Event times are seconds from the first frame of the raw video. Captions ({ path, start, end, x, y }) are images
 // placed in video pixels, fixed in the frame through camera moves. Under the narration, `duck` turns
 // the audio down by `cut` dB from `start` to `end`: [{ start, end, cut }].
-export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narration, duck = [], captions = [], zooms = [], overlayEofAction }) {
+export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narration, duck = [], captions = [], zooms = [],
+  adaptiveCursor, fades = [], clickVolume, overlayEofAction }) {
   const { clicks, moves } = trace
-  const input = inputIndices(trace, audio, narration, captions)
-  const animatedOverlays = clicks.length > 0 || moves.length > 0 || captions.length > 0 || zooms.length > 0
+  // The input arguments and the stream references in the graph must use the same order.
+  const inputNames = ['capture', 'cursor']
+  if (clicks.length) inputNames.push('pulse')
+  if (audio) inputNames.push('audio')
+  if (narration) inputNames.push('narration')
+  if (clickVolume) inputNames.push('clicks')
+  captions.forEach((_, index) => inputNames.push(`caption${index}`))
+  const input = Object.fromEntries(inputNames.map((name, index) => [name, index]))
+  const animatedOverlays = clicks.length > 0 || moves.length > 0 || captions.length > 0 || zooms.length > 0 || fades.length > 0
   // Normalize Chrome's full-range JPEGs and convert their colours to the video's BT.709 once per captured picture,
   // before frames are duplicated to the output rate. Padding covers sub-frame takes and final rounding.
   const normalize = `scale=out_range=tv,format=yuv420p,${BT709}`
@@ -126,27 +140,31 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   clicks.forEach((click, index) => filters.push(...clickFilter(click, index, scale, overlay)))
 
   const cursorLabels = moves.map((_, index) => `[cursor${index}]`).join('')
-  // Convert the cursor once before splitting it into movement segments.
-  filters.push(`[${input.cursor}:v]scale=${OVERLAY_COLORS},format=yuva420p,split=${moves.length + 1}${cursorLabels}[cursor${moves.length}]`)
+  // Apply the camera correction and fades to the small arrow once, before splitting it into movement segments.
+  const cursor = [`scale=${OVERLAY_COLORS}`, 'format=yuva420p']
+  if (adaptiveCursor && zooms.length) cursor.push(cursorZoomFilter(zooms, fps, scale))
+  cursor.push(...fades)
+  filters.push(`[${input.cursor}:v]${cursor.join(',')},split=${moves.length + 1}${cursorLabels}[cursor${moves.length}]`)
+  const tip = adaptiveCursor ? WIDE_HOTSPOT : CURSOR_HOTSPOT
   const coordinate = (value, hotspot) => number(value * scale - hotspot * scale)
   const initialEnable = moves.length ? `:enable='lt(t,${number(moves[0].at)})'` : ''
-  filters.push(`[video${clicks.length}][cursor0]overlay=x=${evenPixel(coordinate(trace.initialPointer.x, CURSOR_HOTSPOT.x))}:y=${evenPixel(coordinate(trace.initialPointer.y, CURSOR_HOTSPOT.y))}:${overlay}${initialEnable}[cursorVideo0]`)
+  filters.push(`[video${clicks.length}][cursor0]overlay=x=${evenPixel(coordinate(trace.initialPointer.x, tip.x))}:y=${evenPixel(coordinate(trace.initialPointer.y, tip.y))}:${overlay}${initialEnable}[cursorVideo0]`)
   moves.forEach((move, index) => {
     const start = number(move.at)
     const end = index + 1 < moves.length ? number(moves[index + 1].at) : undefined
     // Each window excludes its end, so the frame where one move hands over to the next does not draw the cursor twice.
     const enable = end === undefined ? `gte(t,${start})` : `gte(t,${start})*lt(t,${end})`
-    const eased = easeOutCubicExpression(`clip((t-${start})/${number(move.duration)},0,${number(move.progress ?? 1)})`)
-    const x = `${coordinate(move.from.x, CURSOR_HOTSPOT.x)}+${number((move.to.x - move.from.x) * scale)}*${eased}`
-    const y = `${coordinate(move.from.y, CURSOR_HOTSPOT.y)}+${number((move.to.y - move.from.y) * scale)}*${eased}`
+    const eased = easeExpression(`clip((t-${start})/${number(move.duration)},0,${number(move.progress ?? 1)})`, move.drag)
+    const x = `${coordinate(move.from.x, tip.x)}+${number((move.to.x - move.from.x) * scale)}*${eased}`
+    const y = `${coordinate(move.from.y, tip.y)}+${number((move.to.y - move.from.y) * scale)}*${eased}`
     filters.push(`[cursorVideo${index}][cursor${index + 1}]overlay=x='${evenExpression(x)}':y='${evenExpression(y)}':${overlay}:enable='${enable}'[cursorVideo${index + 1}]`)
   })
   const finish = animatedOverlays ? 'null' : `${pad},fps=${fps}`
   const camera = i => i < fixed.length ? `camera${i}` : 'final'
   filters.push(`[cursorVideo${moves.length}]${zooms.length ? zoomFilter(zooms, fps) : finish}[${camera(0)}]`)
   fixed.forEach((filter, i) => filters.push(`[${camera(i)}]${filter}[${camera(i + 1)}]`))
-  if (audio || narration) filters.push(...audioFilters(input, audio, narration, duck))
-  return { captureGraph, script: filters.join(';') }
+  if (audio || narration || clickVolume) filters.push(...audioFilters(input, audio, narration, duck, clickVolume))
+  return { captureGraph, script: filters.join(';'), inputNames }
 }
 
 // The filter graph and the movie filter each consume one level of FFmpeg quoting.
@@ -154,23 +172,45 @@ function quoteFilterValue(value) {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 
-// The audio at its offset and the narration from the first frame, mixed when there are both, as [finalAudio].
-function audioFilters(input, audio, narration, duck) {
-  if (!narration) return [`[${input.audio}:a:0]${place(audio.offset)},apad[finalAudio]`]
-  if (!audio) return [`[${input.narration}:a:0]${place(0)},apad[finalAudio]`]
+// Write the two short sounds on a sparse mono track, leaving even long drags silent
+// in between. A rapid second press can cut short the tail of the previous release.
+async function writeClicks(path, presses) {
+  const down = await readFile(join(ASSETS, 'click.pcm'))
+  const up = await readFile(join(ASSETS, 'release.pcm'))
+  const track = await open(path, 'w')
+  const sample = t => Math.max(0, Math.round(t * 48000))
+  try {
+    for (const { at, releasedAt } of presses) {
+      await track.write(down, 0, down.length, sample(at) * 2)
+      await track.write(up, 0, up.length, sample(releasedAt) * 2)
+    }
+    return (sample(presses.at(-1).releasedAt) + up.length / 2) / 48000
+  } finally {
+    await track.close()
+  }
+}
 
+// Place the external audio, narration and taps on the recording clock and mix them as [finalAudio].
+function audioFilters(input, audio, narration, duck, clickVolume) {
   // Each dip is 1 within it and 0 outside it, with a linear fade between, times the share of the audio it takes away.
   // Dips are further apart than two fades, so at most one is fading at a time.
   const dips = duck.filter(({ cut }) => cut > 0)
     .map(({ start, end, cut }) => `${number(1 - 10 ** (-cut / 20))}*clip(min(t-${number(start)},${number(end)}-t)/${DUCK.fade}+1,0,1)`)
   // The level is set once per frame, so short frames keep its fades smooth.
   const level = dips.length ? `,asetnsamples=240,volume='1-(${dips.join('+')})':eval=frame` : ''
-  return [
-    `[${input.audio}:a:0]${place(audio.offset)},${STEREO}${level},apad[underVoice]`,
-    `[${input.narration}:a:0]${place(0)},${STEREO},apad[voice]`,
-    // Both keep their level, rather than each being divided by the number of inputs.
-    '[underVoice][voice]amix=inputs=2:normalize=0[finalAudio]',
-  ]
+  // Match sample rates and channel layouts before mixing. For a single
+  // source the encoder already does the stereo conversion.
+  const stereo = [audio, narration, clickVolume].filter(Boolean).length > 1 ? `,${STEREO}` : ''
+  const tracks = []
+  if (audio) tracks.push(`[${input.audio}:a:0]${place(audio.offset)}${stereo}${level},apad`)
+  if (narration) tracks.push(`[${input.narration}:a:0]${place(0)}${stereo},apad`)
+  if (clickVolume) tracks.push(`[${input.clicks}:a:0]volume=${clickVolume}${stereo},apad`)
+  if (tracks.length === 1) return [tracks[0] + '[finalAudio]']
+  // Keep each track's level. A loud click can coincide with a peak in speech or external audio.
+  // Trim the limiter's 5 ms lookahead as for narration.
+  const limit = clickVolume ? ',alimiter=limit=0.97:attack=5:release=50:level=0,atrim=start_sample=239,asetpts=PTS-STARTPTS' : ''
+  const names = tracks.map((_, i) => `[track${i}]`)
+  return [...tracks.map((track, i) => track + names[i]), `${names.join('')}amix=inputs=${tracks.length}:normalize=0${limit}[finalAudio]`]
 }
 
 // An audio stream placed in the video `offset` seconds in, or with its first -offset seconds cut. Its first sample may
@@ -224,13 +264,6 @@ function loudness(blocks, start, end) {
   const mean = (list) => 10 * Math.log10(list.reduce((sum, level) => sum + 10 ** (level / 10), 0) / list.length)
   const gate = mean(levels) - 10
   return mean(levels.filter((level) => level > gate))
-}
-
-// FFmpeg numbers its inputs in this order; the click pulse, the audio, the narration and the captions are added only
-// when used.
-function inputIndices(trace, audio, narration, captions) {
-  const names = ['capture', 'cursor', ...(trace.clicks.length ? ['pulse'] : []), ...(audio ? ['audio'] : []), ...(narration ? ['narration'] : []), ...captions.map((_, index) => `caption${index}`)]
-  return Object.fromEntries(names.map((name, index) => [name, index]))
 }
 
 function clickFilter(click, index, scale, overlay) {

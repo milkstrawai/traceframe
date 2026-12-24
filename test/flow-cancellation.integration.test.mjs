@@ -142,6 +142,50 @@ test('cancellation after a press still releases the mouse button', { timeout: 15
   })
 })
 
+test('aborting on grab never clicks the source', async () => {
+  await withPage('<button onpointerdown="cancelDrag()" onclick="this.textContent=\'clicked\'">Grab</button>', async ({ page, controller, api }) => {
+    await page.exposeFunction('cancelDrag', () => controller.abort())
+    const button = page.getByRole('button')
+    await assert.rejects(api.drag(button, { x: 350, y: 100 }, { dwell: 0 }), { name: 'AbortError' })
+    assert.equal(await button.textContent(), 'Grab')
+    await button.click()
+    assert.equal(await button.textContent(), 'clicked')
+  })
+})
+
+test('aborting over an accepted native drop target ends the drag without dropping', async () => {
+  await withPage(`
+    <div draggable="true" style="width:100px;height:40px" ondragend="this.textContent='ended'">Move</div>
+    <section style="height:350px" ondragover="event.preventDefault(); cancelDrag()" ondrop="this.textContent='dropped'"></section>
+  `, async ({ page, controller, api }) => {
+    await page.exposeFunction('cancelDrag', () => controller.abort())
+    const target = page.locator('section')
+    await assert.rejects(api.drag(page.locator('div'), target, { duration: 0.25, dwell: 0 }), { name: 'AbortError' })
+    assert.equal(await page.locator('div').textContent(), 'ended')
+    assert.equal(await target.textContent(), '')
+  })
+})
+
+test('cancelling a pointer drag stops movement and releases the button without dismissing a dialog', async () => {
+  await withPage(`<dialog style="inset:0;margin:0;padding:0"><button style="width:100px;height:40px">Move</button></dialog>
+    <script>document.querySelector('dialog').showModal()</script>`, async ({ page, controller, trace, api }) => {
+    const move = page.mouse.move.bind(page.mouse)
+    page.mouse.move = async (...args) => {
+      await move(...args)
+      controller.abort()
+    }
+    await page.evaluate(() => {
+      window.buttons = []
+      document.onmousemove = event => buttons.push(event.buttons)
+    })
+    await assert.rejects(api.drag(page.getByRole('button'), { x: 440, y: 360 }, { dwell: 0 }))
+    await move(20, 20)
+    assert.deepEqual(await page.evaluate(() => buttons), [1, 0])
+    assert.equal(await page.locator('dialog').isVisible(), true)
+    assert.equal(trace.drags.length, 0)
+  })
+})
+
 test('a cancelled timed scroll stays stopped on the caller page', async () => {
   await withPage('<button style="margin-block:1600px">Result</button>', async ({ page, controller, api }) => {
     const outcome = assert.rejects(api.scroll(page.locator('button'), { duration: 2 }))
