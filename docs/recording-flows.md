@@ -107,6 +107,8 @@ To demonstrate loading behavior or an intentional blank transition, use `--keep-
 
 ### Cursor and click effects
 
+Use [`press('ControlOrMeta+k')`](flow-api.md#keyboard-shortcuts) when a shortcut opens a menu. Show a right-click with `click(row, { button: 'right' })`, a double-click with `click(row, { clickCount: 2 })`, or a range selection with `click(lastRow, { modifiers: ['Shift'] })`. Brief labels identify these gestures when there’s space clear of captions and subjects. Use a locator for the specific heading or cell you want to point to. On wide elements the cursor looks for the visible text.
+
 For a walkthrough people will watch in a small player, try adding `--adaptive-cursor --hide-idle-cursor --click-sound` to `record`. All three are optional and work independently, with or without [automatic zoom](#automatic-zoom).
 
 - **Adaptive cursor** makes the arrow 40% larger in a wide shot. As the camera moves in, it gradually removes the extra enlargement. At 1.4× zoom and above, you see the usual zoomed cursor. The tip stays on the same point.

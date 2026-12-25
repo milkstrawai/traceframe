@@ -75,7 +75,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     let turn = Promise.resolve()
 
     // Starts a line's speech and its action together.
-    async function startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid, cues }) {
+    async function startLine(text, { during, target, on, index, clickOptions, caption, captionText, avoid, cues }) {
       flowSignal?.throwIfAborted()
       const calledAt = secondsSince(clock)
       const audio = speak(text)
@@ -99,6 +99,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
 
       async function speech() {
         if (index !== undefined) {
+          const { duration, dwell } = clickOptions
           const lead = (duration ?? MOVE_SECONDS) + (dwell ?? DWELL_SECONDS)
           // Set off when the word is due: by the text's guess, or by the audio's once it is ready. The guess's timer
           // need not keep Node running once the audio wins.
@@ -106,7 +107,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
           if (ready) await sleepUntil(calledAt + wordStart(text, index, ready, rate) - lead)
           // Press as the word is said, and never so early that the line would start before its turn.
           let wordAt
-          const pressAt = await click(target, { duration, dwell }, {
+          const pressAt = await click(target, clickOptions, {
             signal,
             async beforePress() {
               wordAt = wordStart(text, index, await audio, rate)
@@ -129,7 +130,8 @@ export function createNarration({ rate, speak, drawCaptions }) {
     }
 
     return async function say(text, options = {}) {
-      const { during, click: target, on, duration, dwell, caption, captionText, avoid, cues: requested } = typeof options === 'function' ? { during: options } : options
+      const { during, click: target, on, caption, captionText, avoid, cues: requested } = typeof options === 'function' ? { during: options } : options
+      const { duration, dwell, button, clickCount, modifiers, zoom } = options
       if (typeof text !== 'string' || !text.trim()) throw new TraceframeError('say() needs the text to speak.', { code: 'INVALID_FLOW' })
       if ((target === undefined) !== (on === undefined)) throw new TraceframeError('say() needs both click and on to click as a word is said.', { code: 'INVALID_FLOW' })
       const index = on === undefined ? undefined : wordIndex(text, on)
@@ -144,7 +146,8 @@ export function createNarration({ rate, speak, drawCaptions }) {
       }
       const line = turn.then(async () => {
         const box = captions && !caption ? await captionSubject(avoid, flowSignal, checkPage) : undefined
-        return startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: box, cues })
+        return startLine(text, { during, target, on, index, clickOptions: { duration, dwell, button, clickCount, modifiers, zoom },
+          caption, captionText, avoid: box, cues })
       })
       turn = line.then(({ speech, audio }) => Promise.allSettled([speech, audio])).catch(() => {})
       const { speech, action } = await line
@@ -225,8 +228,8 @@ async function writeNarration(track, rate, path, signal) {
 
 // When a line's action left the page as it was: no new picture from its first press, or from its first action if it pressed
 // nothing, until SETTLE seconds after the line and its action end. A line whose action used a pointer or scroll helper
-// but pressed nothing is not judged, since pointing at something need not change the page; Traceframe cannot see key
-// presses. Presses and pointer use count while the action runs; the first picture, from before anything happened,
+// but made no pointer press is not judged, since pointing at something need not change the page. Keyboard shortcuts
+// don't count as pointer presses. Only actions during the line count; the first picture, from before anything happened,
 // never counts.
 function unchangedPage(line, end, trace, pictures) {
   if (!line.acted) return undefined

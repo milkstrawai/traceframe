@@ -68,7 +68,7 @@ ${OPTION_HELP.join('\n')}
 The flow module must export a default function. It may also export
 ready({ page, signal }) to establish state before capture and initialPointer
 { x, y } to set where the cursor starts.
-The flow helpers are move(), hover(), click(), drag(), scroll(), switchPage(),
+The flow helpers are move(), hover(), click(), press(), drag(), scroll(), switchPage(),
 mark(), wait(), caption(), and say().
 Export voice = true to speak and caption each say() line. Voice needs
 phonon-tts beside Traceframe, not in your project: run

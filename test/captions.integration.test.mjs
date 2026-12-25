@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { chromium } from 'playwright'
 
 import { launchDrawingBrowser } from '../src/browser.mjs'
-import { drawCaptions } from '../src/captions.mjs'
+import { drawCaptions, silentOverlays } from '../src/captions.mjs'
 import { runCommand } from '../src/ffmpeg.mjs'
 import { record, recordPage } from '../src/index.mjs'
 
@@ -78,6 +78,46 @@ test('a silent flow exports a timed caption clear of the result and no audio str
   }
   assert.ok(await shade(caption.start + 0.25) < 65, 'caption background appears at the top')
   assert.ok(await shade(caption.end + 0.12) > 235, 'the top of the picture clears after the cue')
+})
+
+test('a shortcut stays clear of an overlapping caption and clears without logging other keys', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-command-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage({ viewport: { width: 360, height: 260 } })
+  const take = await recordPage({ page, output: join(directory, 'take.mp4'), flow: async ({ press, caption, wait }) => {
+    await page.keyboard.press('Escape')
+    await wait(0.3)
+    await press('Control+k')
+    await caption('The command menu', { position: 'bottom', duration: 1.7 })
+  } })
+  assert.equal(take.captions.length, 1)
+  assert.equal(take.audio, undefined)
+  const [{ start }] = take.captions
+  async function ink(at) {
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-ss', String(at), '-i', take.output,
+      '-vf', 'crop=200:80:80:16', '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+    return stdout.filter(pixel => pixel < 100).length
+  }
+  assert.equal(await ink(start - 0.15), 0)
+  assert.ok(await ink(start + 0.4) > 500)
+  assert.equal(await ink(start + 1.6), 0)
+})
+
+test('commands use press order, avoid the resting pointer and yield to captions', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-badges-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const viewport = { width: 800, height: 600 }
+  const trace = { initialPointer: { x: 400, y: 550 }, moves: [], targets: [], badges: [
+    { at: 1.1, keys: ['Esc'] }, { at: 1, keys: ['Double-click'] }, { at: 1.5, keys: ['Esc'] }, { at: 3, keys: ['Ctrl', 'K'] },
+  ] }
+  const spoken = [{ start: 3, end: 4, box: { x: 0, y: 0, ...viewport } }]
+  const badges = await silentOverlays([], { directory, viewport, scale: 1, trace, spoken, changes: async () => [] }, browser)
+  assert.deepEqual(badges.map(b => [b.start, b.end]), [[1, 1.1], [1.1, 2.9]])
+  for (const { box } of badges) assert.ok(box.y + box.height < 550 || box.x > 400 || box.x + box.width < 400)
 })
 
 test('caller-owned captions use a fresh context in the connected browser', async t => {

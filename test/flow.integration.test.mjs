@@ -117,6 +117,187 @@ test('zoom measures the row before a click removes it and maps a form label into
   })
 })
 
+test('shortcuts and special clicks drive the page and trace only the requested commands', async () => {
+  await withPage(`<button style="margin:80px">Select</button><input>
+    <script>
+      window.events = []
+      document.onkeydown = e => { if (e.ctrlKey && e.key === 'k') events.push('shortcut') }
+      document.oncontextmenu = e => { e.preventDefault(); events.push('menu') }
+      document.onclick = e => events.push([e.detail, e.shiftKey])
+      document.ondblclick = () => events.push('open')
+    </script>`, async ({ api, trace, page }) => {
+    const target = page.getByRole('button')
+    const quick = { duration: 0.01, dwell: 0 }
+    await page.locator('input').fill('example')
+    await api.press('Control+k')
+    await api.click(target, { ...quick, button: 'right' })
+    await api.click(target, { ...quick, modifiers: ['Shift'], zoom: false })
+    await api.click(target, { ...quick, clickCount: 2 })
+    assert.deepEqual(await page.evaluate(() => events), ['shortcut', 'menu', [1, true], [1, false], [2, false], 'open'])
+    assert.deepEqual(trace.badges.map(b => b.keys), [['Ctrl', 'K'], ['Right-click'], ['Shift', 'Click'], ['Double-click']])
+    assert.equal(trace.clicks.length, 4)
+    const [, single, a, b] = trace.clicks
+    assert.ok(a.releasedAt < b.at && b.releasedAt > b.at)
+    assert.equal(trace.badges.at(-1).at, a.at)
+    assert.ok(trace.transitions[0].start <= single.at && trace.transitions[0].end >= single.releasedAt)
+  })
+})
+
+test('a trailing plus is the shortcut key with the platform modifier', async () => {
+  await withPage('<body onkeydown="if(event.ctrlKey || event.metaKey) document.title=event.key">', async ({ api, page, trace }) => {
+    await api.press('ControlOrMeta++')
+    assert.equal(await page.title(), '+')
+    assert.deepEqual(trace.badges[0].keys, [process.platform === 'darwin' ? 'Cmd' : 'Ctrl', '+'])
+  })
+})
+
+test('letter shortcuts use Shift to select the case sent to the page', async () => {
+  await withPage('<body onkeydown="if(event.ctrlKey) document.title=event.key">', async ({ api, page }) => {
+    await api.press('Control+K')
+    assert.equal(await page.title(), 'k')
+    await api.press('Control+Shift+p')
+    assert.equal(await page.title(), 'P')
+  })
+})
+
+test('a double-click stops if the first click uncovers a different control and releases modifiers', async () => {
+  await withPage(`<button onclick="this.remove()">Remove</button><button onclick="document.title=event.shiftKey">Save</button>`,
+    async ({ api, trace, page }) => {
+      await assert.rejects(api.click(page.getByText('Remove'), { clickCount: 2, modifiers: ['Shift'], dwell: 0 }), { code: 'FLOW_TARGET_MOVED' })
+      assert.equal(trace.clicks.length, 1)
+      assert.equal(await page.title(), '')
+      await page.getByText('Save').click()
+      assert.equal(await page.title(), 'false')
+    })
+})
+
+test('a modifier or first click cannot redirect a press to a new control in the row', async () => {
+  await withPage(`<div style="position:relative;height:50px" onclick="reveal()">
+    <button hidden style="position:absolute;inset:0" onclick="document.title='wrong'">Delete</button></div>
+    <script>
+      function reveal() { document.querySelector('button').hidden = false }
+      document.onkeydown = reveal
+    </script>`, async ({ page, api }) => {
+    for (const options of [{ modifiers: ['Shift'] }, { clickCount: 2 }]) {
+      await page.locator('button').evaluate(button => button.hidden = true)
+      await assert.rejects(api.click(page.locator('div'), { ...options, duration: 0.02, dwell: 0 }), { code: 'FLOW_TARGET_OBSCURED' })
+      assert.equal(await page.title(), '')
+    }
+  })
+})
+
+test('a control can disable itself between the two presses', async () => {
+  await withPage('<button onclick="this.disabled=true">Save</button>', async ({ page, api, trace }) => {
+    await assert.rejects(api.click(page.locator('button'), { clickCount: 2, zoom: false, duration: 0.01, dwell: 0 }), { code: 'FLOW_TARGET_DISABLED' })
+    assert.equal(trace.clicks.length, 1)
+    assert.deepEqual(trace.transitions, [{ start: trace.clicks[0].dwellAt, end: trace.clicks[0].releasedAt }])
+  })
+})
+
+test('an outer landmark cannot hide a change of receiver inside a row', async () => {
+  await withPage(`<main role="main"><div style="height:50px"><span style="display:none;height:100%">Delete</span></div></main>
+    <script>
+      const child = document.querySelector('span')
+      child.addEventListener('click', () => document.title = 'wrong')
+      document.onkeydown = () => child.style.display = 'block'
+    </script>`, async ({ page, api }) => {
+    await assert.rejects(api.click(page.locator('div'), { modifiers: ['Shift'], dwell: 0 }), { code: 'FLOW_TARGET_OBSCURED' })
+    assert.equal(await page.title(), '')
+  })
+})
+
+test('modifier and double-clicks tolerate a button repainting its label', async () => {
+  await withPage(`<button style="margin:60px;width:100px;height:50px"><span role="img">Run</span></button>
+    <script>
+      const button = document.querySelector('button')
+      function repaint() { button.innerHTML = '<span role="img">Run</span>' }
+      document.onkeydown = repaint
+      button.onclick = e => { document.title += e.detail; repaint() }
+    </script>`, async ({ page, api }) => {
+    const button = page.locator('button')
+    await api.click(button, { modifiers: ['Shift'], duration: 0.02, dwell: 0 })
+    await api.click(button, { clickCount: 2, dwell: 0 })
+    assert.equal(await page.title(), '112')
+  })
+})
+
+test('a custom button can repaint its shadow label between presses', async () => {
+  await withPage(`<x-button role="button" style="display:block;margin:50px;width:100px;height:50px"></x-button>
+    <script>
+      const button = document.querySelector('x-button')
+      const root = button.attachShadow({mode:'open'})
+      function paint() { root.innerHTML = '<span style="display:block;height:100%">Run</span>' }
+      paint()
+      button.addEventListener('click', e => { document.title += e.detail; paint() })
+    </script>`, async ({ page, api }) => {
+    await api.click(page.getByRole('button'), { clickCount: 2, duration: 0.02, dwell: 0 })
+    assert.equal(await page.title(), '12')
+  })
+})
+
+test('a double-click stops if a shadow host replaces the button inside it', async () => {
+  await withPage(`<div style="width:200px;height:50px"></div>
+    <script>
+      const root = document.querySelector('div').attachShadow({mode:'open'})
+      root.innerHTML = '<style>button{width:100%;height:100%}</style><button>Run</button>'
+      root.addEventListener('click', e => {
+        document.title = e.target.textContent
+        e.target.outerHTML = '<button>Delete</button>'
+      })
+    </script>`, async ({ page, api, trace }) => {
+    await assert.rejects(api.click(page.locator('div'), { clickCount: 2, dwell: 0 }), { code: 'FLOW_TARGET_OBSCURED' })
+    assert.equal(await page.title(), 'Run')
+    assert.equal(trace.clicks.length, 1)
+  })
+})
+
+test('a second press cannot follow the pointer to another control or page', async () => {
+  await withPage('<button>Run</button>', async ({ page, trace }) => {
+    const other = await browser.newPage()
+    try {
+      const api = createFlowApi({ page, trace, clock: Date.now(), viewport: page.viewportSize(), switchTo: async next => next })
+      const up = page.mouse.up.bind(page.mouse)
+      for (const code of ['FLOW_TARGET_MOVED', 'INVALID_FLOW']) {
+        // Run the concurrent action at a deterministic point between the two presses.
+        page.mouse.up = async options => {
+          await up(options)
+          if (code === 'FLOW_TARGET_MOVED') await api.move({ x: 200, y: 100 }, { duration: 0.01 })
+          else await api.switchPage(other)
+        }
+        await assert.rejects(api.click(page.locator('button'), { clickCount: 2, duration: 0.02, dwell: 0 }), { code })
+      }
+      assert.equal(trace.clicks.length, 2)
+    } finally {
+      await other.close()
+    }
+  })
+})
+
+test('a failed action cancels the second press of a narrated double-click', async () => {
+  const narration = createNarration({ rate: 8000, speak: async () => noise(8000, 0, 0.2) })
+  await withPage('<button onclick="document.title=event.detail; console.log(event.detail)">Run</button>', async ({ page, api }) => {
+    await assert.rejects(api.say('Run.', {
+      click: page.locator('button'), clickCount: 2, on: 'Run', dwell: 0,
+      during: async () => {
+        await page.waitForEvent('console')
+        throw new Error('failed after the first click')
+      },
+    }), /failed after the first click/)
+    await api.wait(0.3)
+    assert.equal(await page.title(), '1')
+  }, narration)
+})
+
+test('a word-timed click supports modifiers and keeps the shot wide when requested', async () => {
+  const narration = createNarration({ rate: 8000, speak: async () => noise(8000, 0, 0.2) })
+  await withPage('<button onclick="document.title=event.shiftKey">Select</button>', async ({ page, api, trace }) => {
+    await api.say('Select.', { click: page.locator('button'), on: 'Select', modifiers: ['Shift'], dwell: 0, zoom: false })
+    assert.equal(await page.title(), 'true')
+    assert.equal(narration.lines[0].click.at, trace.badges[0].at)
+    assert.equal(trace.transitions.length, 1)
+  }, narration)
+})
+
 test('a wide cell aims at the visible label, including when the pointer is already in whitespace', async () => {
   await withPage(`<div style="text-align:right;width:680px"><i hidden>Hidden</i><span>Revenue</span></div>
     <div style="width:680px"><button onclick="document.title='wrong'">Nested</button></div>`,

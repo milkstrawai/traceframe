@@ -83,7 +83,8 @@ async function recordFlow({ config, flow, signal, page }) {
     const narrated = narration ? await narration.finish({ directory, trace, pictures, changes, viewport: config.viewport, scale: config.scale, captions: flow.voice.captions, signal }) : {}
     const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
       .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
-    const silent = await silentOverlays(labels, { directory, trace, changes, viewport: config.viewport, scale: config.scale, signal },
+    const silent = await silentOverlays(labels, { directory, trace, changes, viewport: config.viewport, scale: config.scale, signal,
+      spoken: narrated.captions },
       page?.context().browser() ?? narration?.browser, config.browser ?? process.env.CHROME_PATH)
     await narration?.close()
     const captions = [...(narrated.captions ?? []), ...silent]

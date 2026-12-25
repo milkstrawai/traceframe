@@ -130,7 +130,9 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   const fixed = []
   captions.forEach((caption, index) => {
     const start = number(caption.start)
-    const show = `between(t,${start},${number(caption.end)})`
+    // A new command can replace the previous one on this very frame.
+    const end = number(caption.end)
+    const show = caption.command ? `gte(t,${start})*lt(t,${end})` : `between(t,${start},${end})`
     const position = `overlay=x=${evenPixel(caption.x)}:y=${evenPixel(caption.y)}:${overlay}`
     const shots = zooms.filter(zoom => overlapsZoom(zoom, caption))
     const active = shots.length ? zoomFrames(shots, fps) : ''

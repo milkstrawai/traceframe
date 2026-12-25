@@ -12,6 +12,10 @@ body { margin: 0; background: transparent }
 #caption { max-width: 720px; max-height: calc(100vh - 88px); overflow: hidden; padding: 12px 20px; border-radius: 10px;
   background: #18181b; color: #fff; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.16); font: 500 20px/1.45 system-ui, sans-serif;
   text-align: center; text-wrap: balance; overflow-wrap: anywhere }
+#caption.keys { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: .4em;
+  padding: .4em; background: #18181bf5; border-radius: .7em; font-weight: 600 }
+kbd { padding: .12em .5em; border-radius: .35em; color: #18181b; background: #fff;
+  box-shadow: inset 0 -2px #d4d4d8; font: inherit }
 </style><div id="bar"><div id="caption" dir="auto"></div></div>`
 // Room around each caption image for its shadow, in CSS pixels.
 const SHADOW = 24
@@ -36,7 +40,16 @@ export async function drawCaptions(browser, { texts, viewport, scale, paths, sig
     const drawn = []
     for (const [index, text] of texts.entries()) {
       const whole = await caption.evaluate((element, text) => {
-        element.textContent = text
+        element.classList.toggle('keys', Array.isArray(text))
+        if (Array.isArray(text)) {
+          element.replaceChildren()
+          for (const key of text) {
+            if (element.childElementCount) element.append('+')
+            const cap = document.createElement('kbd')
+            cap.textContent = key
+            element.append(cap)
+          }
+        } else element.textContent = text
         element.style.fontSize = ''
         // Text too long for the viewport gets smaller, down to a readable size, rather than cut off.
         for (let size = 19; element.scrollHeight > element.clientHeight && size >= 8; size--) element.style.fontSize = `${size}px`
@@ -83,15 +96,17 @@ export function captionY({ start, end, box, position, avoid, changed }, trace, v
 }
 
 // How much a caption at `rect` would cover: each element in use counts more than any time over the pointer.
-function coverage(rect, start, end, trace) {
+function coverage(rect, start, end, trace, includeRest = false) {
   const elements = new Set()
   let pointerSeconds = 0
   for (let time = start; time < end; time += STEP) {
     const target = trace.targets.findLast((target) => target.at <= time)
     if (target?.box && overlaps(rect, grow(target.box, TARGET_MARGIN))) elements.add(target)
     const move = trace.moves.findLast((move) => move.at <= time)
-    if (move && time <= move.at + move.duration * (move.progress ?? 1)) {
-      const pointer = easePoint(move.from, move.to, (time - move.at) / move.duration, move.drag)
+    if (includeRest || (move && time <= move.at + move.duration * (move.progress ?? 1))) {
+      const pointer = move
+        ? easePoint(move.from, move.to, Math.min((time - move.at) / move.duration, move.progress ?? 1), move.drag)
+        : trace.initialPointer
       if (overlaps(rect, grow({ ...pointer, ...POINTER_SIZE }, POINTER_MARGIN))) pointerSeconds += STEP
     }
   }
@@ -136,13 +151,58 @@ export async function renderLabels({ labels, draw, changes, directory, prefix, v
   })
 }
 
-export async function silentOverlays(labels, { signal, ...options }, borrowedBrowser, executablePath) {
-  if (!labels.length) return []
+// Give captions first choice of position. Prefer a spot clear of the response
+// (such as a save confirmation) and the pointer, even when it is resting.
+async function renderBadges(badges, captions, draw, { directory, viewport, scale, trace, changes }) {
+  const paths = badges.map((_, i) => join(directory, `command-${i}.png`))
+  const drawn = await draw({ texts: badges.map(b => b.keys), paths, viewport, scale })
+  const changed = await changes(badges)
+  return badges.flatMap(({ start, end }, i) => {
+    const { box } = drawn[i]
+    const active = captions.filter(c => c.start < end && start < c.end)
+    const positions = [box, { ...box, y: viewport.height - box.y - box.height }].flatMap(b =>
+      [b, { ...b, x: viewport.width - b.width - SHADOW }, { ...b, x: SHADOW }])
+    const grid = changed[i]?.during
+    const candidates = []
+    for (const rect of positions) {
+      const padded = grow(rect, TARGET_MARGIN)
+      if (active.some(c => overlaps(padded, c.box) || (c.avoid && overlaps(padded, c.avoid)))) continue
+      const change = grid ? Math.round(changedArea(padded, grid) / CHANGED_CELLS) : 0
+      candidates.push({ rect, padded, change, cost: coverage(rect, start, end, trace, true) })
+    }
+    if (!candidates.length) return []
+    const [{ rect, padded }] = candidates.sort((a, b) => a.change - b.change || a.cost - b.cost)
+    return { start, end, command: true, path: paths[i], box: padded,
+      x: Math.round((rect.x - SHADOW) * scale), y: Math.round((rect.y - SHADOW) * scale) }
+  })
+}
+
+export async function silentOverlays(labels, { signal, spoken = [], ...options }, borrowedBrowser, executablePath) {
+  // A double-click can finish after a later shortcut. The final export trims
+  // the last badge, including any extra frames for the mouse or keyboard sound.
+  const badges = []
+  for (const { at, keys } of options.trace.badges.toSorted((a, b) => a.at - b.at)) {
+    const last = badges.at(-1)
+    const start = Math.max(0, at)
+    if (last && last.end >= start) {
+      // Repeated arrow presses need just one image and overlay.
+      if (last.keys.join(' ') === keys.join(' ')) {
+        last.end = start + 1.4
+        continue
+      }
+      last.end = start
+      if (last.start === start) badges.pop()
+    }
+    badges.push({ start, end: start + 1.4, keys })
+  }
+  if (!labels.length && !badges.length) return []
   const browser = borrowedBrowser ?? await launchDrawingBrowser(executablePath, signal)
   try {
     signal?.throwIfAborted()
-    return await renderLabels({ ...options, labels, prefix: 'silent-caption',
-      draw: args => drawCaptions(browser, { ...args, signal }) })
+    const draw = args => drawCaptions(browser, { ...args, signal })
+    const silent = labels.length ? await renderLabels({ ...options, labels, prefix: 'silent-caption', draw, signal }) : []
+    if (badges.length) silent.push(...await renderBadges(badges, [...spoken, ...silent], draw, options))
+    return silent
   } finally {
     if (!borrowedBrowser) await browser.close()
   }

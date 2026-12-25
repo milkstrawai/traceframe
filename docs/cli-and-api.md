@@ -80,6 +80,7 @@ By default Traceframe removes temporary files when the take ends. To keep them, 
 | `narration.wav` | Synthesized voice track. |
 | `clicks.pcm` | Click sounds before volume adjustment, when used. Signed 16-bit little-endian mono at 48 kHz. |
 | `caption-<n>.png`, `silent-caption-<n>.png` | Burned-in caption images for spoken and silent lines. |
+| `command-<n>.png` | Labels for shortcuts and special clicks. |
 | `failure.png` | Best-effort screenshot if navigation, setup, or capture fails and the page can still respond. |
 | `failure.json` | Error and [diagnostics](#errors-and-cancellation) for a failed attempt, when writing succeeds. |
 
@@ -96,7 +97,7 @@ Cancellation skips the failure report. Invalid settings, flow loading errors, an
 | `crf`, `encoderPreset` | x264 export settings. |
 | `startedAt` | First frame’s timestamp in epoch milliseconds. Cue times are seconds from this frame. |
 | `marks` | Named [timestamps](flow-api.md#timing-and-limits) as `{ name, at }`. |
-| `moveCount`, `clickCount`, `dragCount` | Recorded pointer moves, clicks and drags. A drag counts as one or two moves and zero clicks. |
+| `moveCount`, `clickCount`, `dragCount` | Recorded pointer moves, clicks and drags. A double-click counts as two clicks. A drag counts as one or two moves and zero clicks. |
 | `hiddenFlashes` | Each hidden loading flash as `{ start, end, color }` in seconds, with `color` set to `"white"` or `"black"`. Omitted when none were hidden. |
 | `zooms` | With automatic zoom enabled, each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
 | `captions` | Silent captions, when present, as `{ text, start, end }`. |

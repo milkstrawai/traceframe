@@ -139,8 +139,21 @@ test('stops at the move limit', async () => {
 
 test('stops at the click limit', async () => {
   const { api, page, trace } = setup()
-  trace.clicks.push(...Array(100).fill({}))
+  trace.clicks.push(...Array(99).fill({}))
+  await assert.rejects(api.click(target(page), { clickCount: 2 }), { code: 'FLOW_LIMIT' })
+  trace.clicks.push({})
   await assert.rejects(api.click(target(page)), { code: 'FLOW_LIMIT' })
+})
+
+test('invalid commands fail before moving or pressing anything', async () => {
+  const { api, page, trace } = setup()
+  for (const options of [{ button: 'other' }, { clickCount: 3 }, { button: 'right', clickCount: 2 }, { modifiers: ['Ctrl'] }, { zoom: true }]) {
+    await assert.rejects(api.click(target(page), options), { code: 'INVALID_FLOW' })
+  }
+  for (const key of ['a', 'typed text', 'Ctrl+k', 'Shift+hello', 'Control+', 'Control++k', '+', null]) {
+    await assert.rejects(api.press(key), { code: 'INVALID_FLOW' })
+  }
+  assert.deepEqual(trace, createTrace(trace.initialPointer))
 })
 
 test('drag refuses invalid arguments and an exhausted move budget before pressing', async () => {
