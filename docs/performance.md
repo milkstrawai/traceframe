@@ -14,6 +14,8 @@ A 60 FPS file can repeat the same page image across several frames. If a scroll 
 
 During the flow, Traceframe writes Chromium’s JPEG frames and timestamps to `capture.mkv`. It keeps microsecond timestamps and uses a 150 ms buffer to reorder delayed frames. The first received frame sets the audio clock. Older frames arriving later are dropped. Slow storage can delay frame acknowledgments and reduce the capture rate.
 
+On a busy machine, Chromium can drop the last picture of a movement. After a pause in frame delivery, at flow end and after any post-roll, Traceframe requests a fresh picture. It gives the last change at least one output frame. The first 100 ms of post-roll allow the page to paint the final action. If you request less, Traceframe still watches for a change during those 100 ms. A slow check can sample the page later without adding its wait to the video. If Chromium cannot supply a picture within two seconds, capture continues with the available frames.
+
 After capture, FFmpeg repeats the last available page picture until the next one arrives. It draws the cursor and pulses at the full output rate, so the pointer can glide across a page that updates less often. Overlays, including captions, use the final video’s 4:2:0 color format and align to the nearest even pixel.
 
 ## Settings

@@ -220,6 +220,61 @@ test('capture quality reaches Chromium and diagnostics describe delivered frames
   })
 })
 
+async function cornerColors(output) {
+  const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', output, '-vf', 'crop=8:8:0:0,scale=1:1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+  return stdout
+}
+
+test('recovers dropped pictures during a pause, at flow end and during post-roll', { timeout: 30_000 }, async () => {
+  await withPage(async ({ page, options }) => {
+    await page.setContent('<body style="background:red">')
+    // After a pause, deliver one stale frame and simulate Chromium dropping every subsequent update.
+    const start = page.screencast.start.bind(page.screencast)
+    let first, deliver
+    page.screencast.start = ({ onFrame, ...settings }) => {
+      deliver = onFrame
+      return start({ ...settings, onFrame(frame) {
+        if (first) return
+        first = frame
+        return onFrame(frame)
+      } })
+    }
+    const { output } = await recordPage({ ...options, postRoll: 1.8, flow: async ({ wait }) => {
+      await wait(0.4)
+      await deliver({ ...first, timestamp: Date.now() })
+      await page.evaluate(() => { document.body.style.background = 'lime' })
+      await wait(1.5)
+      await page.evaluate(() => {
+        document.body.style.background = 'blue'
+        setTimeout(() => { document.body.style.background = 'gray' }, 400)
+        setTimeout(() => { document.body.style.background = 'black' }, 800)
+        setTimeout(() => { document.body.style.background = 'red' }, 1400)
+      })
+      // The first check after this stale frame catches gray. Keep checking until the page settles on black.
+      setTimeout(() => deliver({ ...first, timestamp: Date.now() }), 400)
+    } })
+    const colors = await cornerColors(output)
+    assert.ok(colors[0] > 220, 'starts red')
+    assert.ok(colors.some((level, index) => index % 3 === 1 && level > 220), 'shows green during the pause')
+    assert.ok(colors.some((level, index) => index % 3 === 2 && level > 220), 'shows blue at flow end')
+    assert.ok(colors.some((level, index) => index % 3 === 0 && level < 30 && colors[index + 1] < 30 && colors[index + 2] < 30),
+      'shows black during post-roll')
+    assert.ok(colors.at(-3) > 220, 'returns to red at shutdown')
+  })
+})
+
+test('a final paint delivered during shutdown is visible without post-roll', async () => {
+  await withPage(async ({ page, options }) => {
+    await page.setContent('<body style="background:red">')
+    const { output } = await recordPage({ ...options, flow: async ({ wait }) => {
+      await wait(0.2)
+      await page.evaluate(() => { document.body.style.background = 'blue' })
+    } })
+    const colors = await cornerColors(output)
+    assert.ok(colors.at(-1) > 220, 'ends blue')
+  })
+})
+
 test('DPR alone cannot silently create a padded, misaligned scale-2 recording', { timeout: 30_000 }, async () => {
   await withPage(async ({ page, options }) => {
     assert.equal(await page.evaluate(() => devicePixelRatio), 2)

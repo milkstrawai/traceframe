@@ -36,7 +36,7 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--gpu <auto\|off>` | `gpu` | [Try hardware acceleration](performance.md#gpu-rendering) with software fallback (`auto`, default), or force software rendering (`off`). |
 | `--ready-timeout <seconds>` | `readyTimeout` | Playwright timeout for navigation and individual operations in `ready`. Positive, default 30. |
 | `--flow-timeout <seconds>` | `flowTimeout` | Total time for the flow, including waits and speech. Positive, default 120. |
-| `--post-roll <seconds>` | `postRoll` | Extra recording after the flow. Zero or more, default 0.3. |
+| `--post-roll <seconds>` | `postRoll` | Extra recording after the flow. Zero or more, default 0.3. Even at zero, Traceframe allows up to 100 ms for a [final paint](performance.md#how-capture-works) and one frame to show it. |
 | `--run-dir <path>` | `runDirectory` | Keep [raw capture and diagnostics](#run-directory). |
 | `--audio <path>`, `--audio-offset <seconds>` | `audio` | [External audio](#add-audio) and its start time. Offset defaults to 0. |
 | `--crf <0–51>` | `crf` | x264 quality. Lower values give higher quality. Default 16. |

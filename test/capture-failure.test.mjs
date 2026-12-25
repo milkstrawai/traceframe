@@ -4,6 +4,7 @@ import fs from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 
 import { captureFlow } from '../src/capture.mjs'
@@ -81,6 +82,67 @@ test('a frame size change stops the recording at once instead of truncating the 
   } finally {
     await fs.rm(directory, { recursive: true, force: true })
   }
+})
+
+// The fresh picture arrives well past the live capture window.
+async function slowPictureSession(deviceWidth = 32) {
+  await delay(200)
+  return {
+    once(event, resolve) {
+      resolve({ data: Buffer.concat([jpeg32x24, Buffer.of(1)]).toString('base64'),
+        metadata: { timestamp: Date.now() / 1000, deviceWidth, deviceHeight: 24 } })
+    },
+    async send() {}, async detach() {},
+  }
+}
+
+test('shutdown includes a delayed final paint but excludes later frames during a stalled check', async t => {
+  const directory = await fs.mkdtemp(join(tmpdir(), 'traceframe-late-frame-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  let deliver, ranAt, checks = 0
+  const page = stubPage({ async start({ onFrame }) {
+    deliver = onFrame
+    await onFrame(frame())
+  } })
+  page.context = () => ({
+    browser: () => null,
+    async newCDPSession() {
+      if (++checks === 1) return new Promise(() => {})
+      // The last paint arrives out of order. The delayed check would show activity outside the take.
+      const paintedAt = ranAt + 85
+      setTimeout(() => deliver({ ...frame(Buffer.concat([jpeg32x24, Buffer.of(2)])), timestamp: paintedAt }), 35)
+      await deliver({ ...frame(Buffer.concat([jpeg32x24, Buffer.of(1)])), timestamp: Date.now() + 1000 })
+      return slowPictureSession()
+    },
+  })
+  const { pictures, trace } = await captureFlow({ directory, page, config: { ...config, postRoll: 0.05 },
+    flow: { initialPointer: { x: 0, y: 0 }, run() { ranAt = Date.now() } },
+  })
+  assert.equal(checks, 2)
+  assert.equal(pictures.length, 2)
+  const raw = await fs.readFile(join(directory, 'capture.mkv'))
+  assert.equal(raw[pictures[1].offset + pictures[1].length - 1], 2)
+  assert.ok(trace.end < 0.5)
+})
+
+test('a slow final check can recover a picture or detect a resize without extending the take by the delay', async t => {
+  const directory = await fs.mkdtemp(join(tmpdir(), 'traceframe-slow-picture-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  let deliver
+  const page = stubPage({ async start({ onFrame }) { deliver = onFrame; await onFrame(frame()) } })
+  const flow = { initialPointer: { x: 0, y: 0 }, run() {} }
+  let checkedAt, deviceWidth = 32
+  page.context = () => ({ browser: () => null, async newCDPSession() {
+    checkedAt = Date.now()
+    // A live update outside the take can't replace the missing final paint.
+    await deliver({ ...frame(), timestamp: Date.now() + 150 })
+    return slowPictureSession(deviceWidth)
+  } })
+  const { pictures, trace, startedAt } = await captureFlow({ directory, page, config, flow })
+  assert.equal(pictures.length, 2)
+  assert.ok(trace.end <= (checkedAt - startedAt + 100) / 1000 + 1 / config.video.fps)
+  deviceWidth = 16
+  await assert.rejects(captureFlow({ directory, page, config, flow }), { code: 'CAPTURE_SIZE_CHANGED' })
 })
 
 test('30 FPS recordings keep the larger in-flight frame allowance', async () => {
