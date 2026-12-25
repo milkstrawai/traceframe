@@ -456,6 +456,7 @@ test('page closure during a take reports the independently saved partial capture
   await withPage(async ({ page, context, directory, options }) => {
     const runDirectory = join(directory, 'run')
     await assert.rejects(recordPage({ ...options, runDirectory, flow: () => page.close() }), error => {
+      assert.equal(error.code, 'PAGE_CLOSED')
       assert.equal(error.diagnostics?.capturePath, join(runDirectory, 'capture.mkv'))
       assert.equal(error.diagnostics?.failurePath, join(runDirectory, 'failure.json'))
       return true
@@ -464,6 +465,30 @@ test('page closure during a take reports the independently saved partial capture
     await checkVideo(join(runDirectory, 'capture.mkv'), viewport.width, viewport.height)
     const other = await context.newPage()
     await other.close()
+  })
+})
+
+test('a Playwright action on the closed recording page identifies the closure', async () => {
+  await withPage(async ({ page, options }) => {
+    await assert.rejects(recordPage({ ...options, flow: async () => {
+      await page.close()
+      await page.locator('button').click()
+    } }), { code: 'PAGE_CLOSED' })
+  })
+})
+
+test('a page that crashes stops the take even if the flow never touches it again', { timeout: 30_000 }, async () => {
+  await withPage(async ({ page, directory, options }) => {
+    const runDirectory = join(directory, 'run')
+    await assert.rejects(recordPage({ ...options, runDirectory, flow: async ({ wait }) => {
+      page.goto('chrome://crash').catch(() => {})
+      await wait(20)
+    } }), error => {
+      assert.equal(error.code, 'PAGE_CRASHED')
+      assert.ok(error.diagnostics.recordingTime < 10)
+      return true
+    })
+    await checkVideo(join(runDirectory, 'capture.mkv'), viewport.width, viewport.height)
   })
 })
 

@@ -236,7 +236,7 @@ This snippet assumes a prepared 2× page with a message ready to send. For a com
 
 **During capture**
 
-Keep the page open and its size fixed until the call settles. A changed frame size stops capture with `CAPTURE_SIZE_CHANGED`. Use [`switchPage()`](recording-flows.md#recording-a-popup) for another tab. Overlapping recordings on the same page fail with `PAGE_RECORDING_ACTIVE`. Disable other screencasts, context video, and tracing screenshots to avoid stale or incorrectly sized frames.
+Keep the page open and its size fixed until the call settles. A changed frame size stops capture with `CAPTURE_SIZE_CHANGED`. A crash stops it with `PAGE_CRASHED`. If you close a recorded popup, call [`switchPage()`](recording-flows.md#recording-a-popup) to return to an open tab. Continuing on a closed page or ending the take there fails with `PAGE_CLOSED`. Overlapping recordings on the same page fail with `PAGE_RECORDING_ACTIVE`. Disable other screencasts, context video, and tracing screenshots to avoid stale or incorrectly sized frames.
 
 Await each helper and pass `signal` to operations that support cancellation. Traceframe releases a pressed button and stops further helper actions. An issued action or arbitrary callback code can still finish after a timeout. You can reuse the page after a successful screencast stop, even following a flow failure. If startup or shutdown fails, you may need a fresh page or context.
 

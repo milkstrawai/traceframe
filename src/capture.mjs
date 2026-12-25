@@ -58,11 +58,21 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
   function onNavigation(frame) {
     if (frame === subscription.mainFrame()) navigations.push({ at: secondsSince(clock), source: subscriptionId })
   }
+  // A crash can otherwise go unnoticed if the flow only waits or speaks from here on.
+  function onCrash() {
+    captureErrors.abort(new TraceframeError('The recorded page crashed.', { code: 'PAGE_CRASHED' }))
+  }
+  function pageClosed(cause) {
+    return new TraceframeError('The recorded page closed before the take ended. Keep it open, or call switchPage() with a page that stays open.', { code: 'PAGE_CLOSED', cause })
+  }
   async function stopSubscription({ allowClosed = false } = {}) {
     const previous = subscription
-    previous?.off('framenavigated', onNavigation)
+    if (!previous) return
+    previous.off('framenavigated', onNavigation)
+    previous.off('crash', onCrash)
     subscription = undefined
-    if (previous && !(allowClosed && previous.isClosed())) await previous.screencast.stop()
+    if (!previous.isClosed()) await previous.screencast.stop()
+    else if (!allowClosed) throw pageClosed()
   }
   async function stopCapture() {
     const stoppedAt = Date.now()
@@ -117,6 +127,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
         return capture.append({ ...frame, source })
       } })
       subscription = target
+      target.on('crash', onCrash)
       actionSignal.throwIfAborted()
       const frame = await withDeadline(
         () => firstFrame.promise,
@@ -178,7 +189,9 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
           if (transition) await transition
         } catch (error) {
           if (flowSignal.aborted || error instanceof TraceframeError) throw error
-          throw new TraceframeError(publicMessage(error), { code: 'FLOW_FAILED', cause: error })
+          const message = publicMessage(error)
+          if (page.isClosed() && message.includes('Target page, context or browser has been closed')) throw pageClosed(error)
+          throw new TraceframeError(message, { code: 'FLOW_FAILED', cause: error })
         } finally {
           trace.end = secondsSince(clock)
         }
@@ -187,6 +200,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       new TraceframeError(`Flow exceeded the ${config.flowTimeout}-second flow timeout. Raise it with the flowTimeout option, or --flow-timeout.`, { code: 'FLOW_TOO_LONG' }),
       signal,
     )
+    if (page.isClosed()) throw pageClosed()
     await delay(config.postRoll * 1000, undefined, { signal })
     // Stop the page subscription only once, including when shutdown fails.
     await stopCapture()
