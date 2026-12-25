@@ -36,7 +36,8 @@ test('a viewport change during the flow stops capture with CAPTURE_SIZE_CHANGED'
   try {
     const page = join(directory, 'page.html')
     const flowPath = join(directory, 'flow.mjs')
-    await writeFile(page, '<p>Resize</p>')
+    // Chromium sometimes sends no picture of a still page's new viewport, so this page keeps changing.
+    await writeFile(page, '<p>Resize</p><script>setInterval(() => document.body.append("."), 100)</script>')
     await writeFile(flowPath, `export let resizedAt
 export default async ({ page, wait }) => {
   await wait(0.3)

@@ -127,7 +127,9 @@ export default () => {}`
 })
 
 test('a failed take names the page\'s latest errors and saves its diagnostics as failure.json', { timeout: 60_000 }, async () => {
+  // The first frame can be stamped later than it arrives, so wait before the first message.
   const source = `export default async ({ page, wait }) => {
+  await wait(0.1)
   await page.evaluate(() => { console.error('Chart data is missing at https://api.example.test/chart?token=secret.'); document.body.append(Object.assign(new Image(), { src: 'missing.png' })) })
   await page.evaluate(() => setTimeout(() => { throw new Error('Cannot read the invoice total.') }))
   await wait(0.5)
