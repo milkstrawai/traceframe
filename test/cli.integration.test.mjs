@@ -1,7 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -12,7 +14,7 @@ import { assertDecodes } from './helpers.mjs'
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
 const exec = promisify(execFile)
 
-async function withFixture(source, check) {
+async function withFixture(source, check, env = process.env) {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe CLI ü-'))
   try {
     const flow = join(directory, 'flow.mjs')
@@ -24,7 +26,7 @@ async function withFixture(source, check) {
       try {
         const result = await exec(process.execPath, [cli, 'record', '--url', pathToFileURL(page).href, '--flow', flow,
           '--preset', 'draft', '--viewport-width', '640', '--viewport-height', '480', '--post-roll', '0', '--out', join(directory, 'video.mp4'), ...extra],
-        { timeout: 15_000 })
+        { timeout: 15_000, env })
         return { code: 0, ...result }
       } catch (error) {
         return { code: error.code, stdout: error.stdout, stderr: error.stderr }
@@ -55,6 +57,42 @@ test('CLI reports the locator error, flow location, recording time and actual sa
     }
     assert.doesNotMatch(result.stderr, /node_modules|src\/capture\.mjs|src\/record\.mjs/)
   })
+})
+
+test('CLI keeps form values, request credentials and response bodies out of stderr and failure.json', { timeout: 45_000 }, async t => {
+  const server = createServer((request, response) => {
+    if (request.url === '/login') response.writeHead(200, { 'Set-Cookie': 'session=secret' }).end()
+    else response.writeHead(403).end('secret response')
+  }).listen(0, '127.0.0.1')
+  t.after(() => server.close())
+  await once(server, 'listening')
+  const origin = `http://127.0.0.1:${server.address().port}`
+  const typing = `export default async ({ page }) => {
+  await page.setContent('<input disabled value="secret">')
+  await page.locator('input').fill('secret")\\nsecret', { timeout: 500 })
+}`
+  const request = `export async function ready({ page }) {
+  await page.goto('${origin}/login')
+  await page.request.post('${origin}/reset?key=secret', { failOnStatusCode: true, headers: { authorization: 'Bearer secret' } })
+}
+export default () => {}`
+  const json = `export default async ({ page }) => {
+  const response = await page.request.get('${origin}/data')
+  await response.json()
+}`
+  for (const [source, expected] of [
+    [typing, /FLOW_FAILED.*locator.fill: Timeout/],
+    [request, /READY_FAILED.*apiRequestContext.post: 403/],
+    [json, /FLOW_FAILED.*valid JSON/],
+  ]) {
+    await withFixture(source, async ({ run, runDirectory }) => {
+      const result = await run('--run-dir', runDirectory)
+      assert.equal(result.code, 1)
+      assert.match(result.stderr, expected)
+      assert.doesNotMatch(result.stderr, /secret/)
+      assert.doesNotMatch(await readFile(join(runDirectory, 'failure.json'), 'utf8'), /secret/)
+    }, { ...process.env, FORCE_COLOR: '1', NO_COLOR: undefined })
+  }
 })
 
 test('CLI still reports flow context without --run-dir and does not claim saved artifacts', { timeout: 30_000 }, async () => {

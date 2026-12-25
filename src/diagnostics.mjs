@@ -1,5 +1,6 @@
 import { realpath, stat, writeFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
+import { stripVTControlCharacters } from 'node:util'
 
 import { TraceframeError } from './errors.mjs'
 
@@ -44,7 +45,7 @@ export function collectPageMessages() {
   const messages = []
   const pages = new Set()
   const add = (kind, text) => {
-    text = withoutSecrets(text)
+    text = withoutSecrets(publicMessage(text))
     messages.push({ kind, text: text.length > MESSAGE_LENGTH ? text.slice(0, MESSAGE_LENGTH) + '…' : text, time: Date.now() })
     if (messages.length > PAGE_MESSAGES) messages.shift()
   }
@@ -108,11 +109,33 @@ function withoutSecrets(text) {
   return ended ? text.trimEnd() : text
 }
 
+// Playwright includes DOM previews, typed text, request headers and response bodies in failures.
+// Keep the summary, initial locator and fixed actionability reasons. Values can span lines.
+export function publicMessage(error) {
+  let message = String(error instanceof Error ? error.message : error)
+  // V8 can quote the input in a JSON.parse failure, even across page.evaluate() without a call log.
+  const token = message.indexOf('Unexpected token')
+  if (token !== -1 && message.includes('is not valid JSON', token)) message = message.slice(0, token) + 'Expected valid JSON.'
+  const text = stripVTControlCharacters(message)
+  if (!/\n(?:Call log:|=+ logs =+|Response text:)\r?\n/.test(text)) return message
+  const [summary, heading, first] = text.split(/\r?\n/, 3)
+  // A missing system library, for example, is only named on the browser's stderr.
+  if (heading === 'Browser logs:' && summary.startsWith('browserType.launch:')) {
+    const errors = text.split('\n').filter(line => /^\[pid=\d+\]\[err\]/.test(line))
+    return [summary, ...errors].map(withoutSecrets).join('\n')
+  }
+  const reason = withoutSecrets(summary).replace(/(resolved to \d+ elements):$/, '$1. Use a more specific locator.')
+  if (heading !== 'Call log:' || !/^ +- waiting for (?:getBy\w+|locator|frameLocator)\(/.test(first)) return reason
+  const state = text.match(/^ +- element is not (?:enabled|visible|editable|stable)$/m)
+  return [reason, 'Call log:', withoutSecrets(first), ...(state ? [state[0]] : [])].join('\n')
+}
+
 // failure.json in a run directory: the error's code, message and diagnostics, and its path in diagnostics.failurePath.
 // Best effort, like the screenshot. A thrown string, or a frozen error, keeps its file without the path.
 export async function saveFailure(error, path) {
   try {
-    const report = error instanceof Error ? { code: error.code, message: error.message, ...error.diagnostics } : { message: String(error) }
+    const message = publicMessage(error)
+    const report = error instanceof Error ? { code: error.code, message, ...error.diagnostics } : { message }
     await writeFile(path, JSON.stringify(report, null, 2) + '\n')
     error.diagnostics.failurePath = path
   } catch {
@@ -126,7 +149,7 @@ export async function retainedFile(path) {
 }
 
 export function formatFailure(error) {
-  const message = error instanceof Error ? error.message : String(error)
+  const message = publicMessage(error)
   const code = error instanceof TraceframeError && error.code ? `[${error.code}] ` : ''
   const lines = [`traceframe: ${code}${message.trimEnd()}`]
   const diagnostics = error?.diagnostics

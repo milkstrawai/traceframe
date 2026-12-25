@@ -336,7 +336,13 @@ When available, `error.diagnostics` includes the following fields.
 | `pageMessages` | Up to five recent console errors and uncaught exceptions, oldest first. Each has `kind` (`console` or `exception`), `text`, and `at` in seconds when capture has started. |
 | `capturePath`, `screenshotPath`, `failurePath` | Absolute paths of [retained files](#run-directory) saved for this attempt. The JSON report contains `code`, `message`, and diagnostics. |
 
-Page errors can include URLs. Traceframe strips queries and fragments from URL-like words, hides credentials after a scheme when it sees `@` (except path segments like `/@vite/client`), and truncates messages at `data:`, even within `metadata:`. **Treat logs and screenshots as private.** Screenshot collection has a five-second budget. Diagnostic errors never replace the original failure.
+Page errors can include URLs. Traceframe strips queries and fragments from URL-like words, hides credentials after a scheme when it sees `@` (except path segments like `/@vite/client`), and truncates messages at `data:`, even within `metadata:`.
+
+When Playwright includes a call log in a setup or flow error, Traceframe keeps the summary, the initial locator and common reasons an action failed, such as a disabled button. The same URL filtering can shorten a locator, including an XPath starting with `//`. Check the reported flow line for the full selector.
+
+Traceframe omits the remaining log and response body from the error message, CLI and `failure.json` because they can contain form values, headers and cookies. It also removes input quoted by JSON parsing errors.
+
+**Treat logs and screenshots as private.** Log `error.message` if you need the summary. Printing the whole error can expose the original exception through `error.cause`. Page text, selectors and your own errors can still contain sensitive data. Screenshot collection has a five-second budget. Diagnostic errors never replace the original failure.
 
 Pass an `AbortSignal` to cancel. The API cleans up before rejecting with the signal’s reason. When supplying a signal, handle process interrupts yourself. For batches, share the signal and await the active call before exiting. Forward interrupts to CLI subprocesses and use `exec` in POSIX encoder wrappers so FFmpeg receives the signal.
 

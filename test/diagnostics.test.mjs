@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-import { addDiagnostics, collectPageMessages, formatFailure, retainedFile, saveFailure } from '../src/diagnostics.mjs'
+import { addDiagnostics, collectPageMessages, publicMessage, formatFailure, retainedFile, saveFailure } from '../src/diagnostics.mjs'
 import { TraceframeError } from '../src/errors.mjs'
 
 test('extracts only exact flow locations across causes, without exposing other error fields', async () => {
@@ -62,7 +62,7 @@ test('unavailable stacks and frozen errors do not replace the original failure',
 })
 
 test('formats only the original message, Traceframe code and selected diagnostics', () => {
-  const error = new TraceframeError('locator timed out\nCall log:\n  - waiting for Saved\n', {
+  const error = new TraceframeError("locator timed out\nCall log:\n  - waiting for getByText('Saved')\n", {
     code: 'FLOW_FAILED', cause: new Error('synthetic private cause detail'),
   })
   error.diagnostics = {
@@ -81,7 +81,7 @@ test('formats only the original message, Traceframe code and selected diagnostic
   error.privateState = 'synthetic private state'
   assert.equal(formatFailure(error), `traceframe: [FLOW_FAILED] locator timed out
 Call log:
-  - waiting for Saved
+  - waiting for getByText('Saved')
   Flow: /example/flow.mjs:4:9
   Recording time: 12.35 s
   Page, console error: Failed to load resource: net::ERR_CONNECTION_REFUSED (http://localhost:3000/api/invoices)
@@ -273,6 +273,36 @@ test('removes secrets from URLs that hold parentheses, and the data from data UR
   ])
 })
 
+test('keeps the Playwright summary and locator without colored or plain call log details', () => {
+  for (const color of ['', '\x1b[2m']) {
+    const request = `apiRequestContext.get: socket hang up\n${color}Call log:\n${color}  - → GET /?secret\n${color}    - cookie: secret\n`
+    assert.equal(publicMessage(new Error(request)), 'apiRequestContext.get: socket hang up')
+    const fill = `locator.fill: Timeout\nCall log:\n${color}  - waiting for locator('input')\n${color}  - fill("secret")\nsecret")\n${color}    - element is not enabled`
+    assert.equal(publicMessage(new Error(fill)), "locator.fill: Timeout\nCall log:\n  - waiting for locator('input')\n    - element is not enabled")
+  }
+  assert.equal(publicMessage(new Error('page.goto: net::ERR_FAILED at https://app.test/path?secret\nCall log:\n  - navigating to /?secret')), 'page.goto: net::ERR_FAILED at https://app.test/path')
+  assert.equal(publicMessage(new Error('page.waitForURL: Timeout\n=== logs ===\n  navigated to "/callback?secret"')), 'page.waitForURL: Timeout')
+  assert.equal(publicMessage(new Error('locator.fill: strict mode violation: resolved to 2 elements:\n  1) <input value="secret">\nCall log:\n  - waiting')),
+    'locator.fill: strict mode violation: resolved to 2 elements. Use a more specific locator.')
+  assert.equal(publicMessage(new Error('Flow failed\nExpected 2 items.')), 'Flow failed\nExpected 2 items.')
+})
+
+test('a browser launch failure keeps the cause from stderr without the launch arguments', () => {
+  const message = 'browserType.launch: Target page, context or browser has been closed'
+  const reason = '[pid=41][err] error while loading shared libraries: libsynthetic.so.1'
+  const error = new Error(`${message}\nBrowser logs:\n\n<launching> browser --secret\n${reason}\nCall log:\n  - <launching> browser --secret`)
+  assert.equal(publicMessage(error), `${message}\n${reason}`)
+})
+
+test('invalid JSON never quotes response data in a public message', async () => {
+  await assert.rejects(new Response('secret response').json(), error => {
+    assert.equal(publicMessage(error), 'Expected valid JSON.')
+    assert.equal(publicMessage(new Error(`page.evaluate: ${error.stack}`)), 'page.evaluate: SyntaxError: Expected valid JSON.')
+    assert.equal(publicMessage(`Loading invoices failed: ${error.message}`), 'Loading invoices failed: Expected valid JSON.')
+    return true
+  })
+})
+
 test('saves failure.json for any thrown value, and never replaces the failure', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-failure-json-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
@@ -284,6 +314,11 @@ test('saves failure.json for any thrown value, and never replaces the failure', 
   assert.equal(error.diagnostics.failurePath, path)
   await saveFailure('plain failure', path)
   assert.deepEqual(await read(), { message: 'plain failure' })
+  const callback = new Error('apiRequestContext.get: 403\nResponse text:\nsecret\nCall log:\n  - cookie: secret')
+  await saveFailure(callback, path)
+  assert.deepEqual(await read(), { message: 'apiRequestContext.get: 403' })
+  assert.equal(formatFailure(callback), 'traceframe: apiRequestContext.get: 403\n')
+  assert.match(callback.message, /secret/)
   // A frozen error, or frozen diagnostics, keeps the file without the path.
   await saveFailure(Object.freeze(new Error('frozen')), path)
   assert.deepEqual(await read(), { message: 'frozen' })

@@ -1,6 +1,7 @@
 // Each recorded scene starts with a fresh module graph, including helpers imported
 // by its flow. A retake in a long-lived API process must see the edited files.
 import { parentPort, workerData } from 'node:worker_threads'
+import { publicMessage } from './diagnostics.mjs'
 import { record } from './record.mjs'
 
 // Name the scene in Traceframe's warnings, such as a choppy scroll. Traceframe writes each one whole, and other
@@ -19,7 +20,7 @@ try {
   })
   parentPort.postMessage({ take })
 } catch (error) {
-  parentPort.postMessage({ failure: { message: error.message, code: error.code, diagnostics: error.diagnostics } })
+  parentPort.postMessage({ failure: { message: publicMessage(error), code: error.code, diagnostics: error.diagnostics } })
 } finally {
   parentPort.close()
 }

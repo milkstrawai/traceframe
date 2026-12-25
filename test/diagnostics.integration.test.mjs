@@ -57,7 +57,7 @@ export default async ({ page, wait }) => {
   await withFixture(source, async ({ options }) => {
     const error = await failure(options)
     assert.equal(error.code, 'FLOW_FAILED')
-    assert.equal(error.message, error.cause.message)
+    assert.match(error.cause.message, /getByRole\('status'/)
     assert.equal(error.cause.name, 'TimeoutError')
     assert.match(error.message, /getByRole\('status'/)
     assert.ok(error.diagnostics.flowLocations.some(({ file, line }) => file === options.flow && line === 2))

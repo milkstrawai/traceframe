@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { runFiles } from './config.mjs'
 import { alignDrags } from './cursor.mjs'
 import { TraceframeError } from './errors.mjs'
-import { addDiagnostics, collectPageMessages, retainedFile } from './diagnostics.mjs'
+import { addDiagnostics, collectPageMessages, publicMessage, retainedFile } from './diagnostics.mjs'
 import { createFlowApi, createTrace, secondsSince } from './flow.mjs'
 import { choppyScrolls, createCaptureStats } from './capture-stats.mjs'
 import { createJpegCapture } from './jpeg-capture.mjs'
@@ -178,7 +178,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
           if (transition) await transition
         } catch (error) {
           if (flowSignal.aborted || error instanceof TraceframeError) throw error
-          throw new TraceframeError(error instanceof Error ? error.message : String(error), { code: 'FLOW_FAILED', cause: error })
+          throw new TraceframeError(publicMessage(error), { code: 'FLOW_FAILED', cause: error })
         } finally {
           trace.end = secondsSince(clock)
         }
@@ -294,6 +294,6 @@ async function waitForReady(page, flow, config, signal) {
     await flow.ready?.({ page, signal })
     page.setDefaultTimeout(PLAYWRIGHT_DEFAULT_TIMEOUT)
   } catch (error) {
-    throw new TraceframeError(`Ready check failed: ${error instanceof Error ? error.message : error}`, { code: 'READY_FAILED', cause: error })
+    throw new TraceframeError(`Ready check failed: ${publicMessage(error)}`, { code: 'READY_FAILED', cause: error })
   }
 }
