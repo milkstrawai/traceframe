@@ -27,7 +27,7 @@ Keep recordings, login state, and private data out of Git and npm. Use synthetic
 
 ## Recreate the README demo
 
-The [sample project](examples/sample-video/scenes.json) creates a report, compares teams, and shares a link. Automatic zoom brings clicks into focus. As the narrator names each team, the pointer moves to its card. A cut skips the wait for the report, and a title card introduces the sharing scene.
+The [sample project](examples/sample-video/scenes.json) types a report name and presses Enter to create it. A cut skips most of the wait. The pointer visits each team as the narrator names it, and the camera frames the two fastest-growing teams together. The flow drags the winner to the front, then shares the report. Turn on sound to hear the typing, clicks, and drag.
 
 Run the scene manifest from the repository root.
 
@@ -39,9 +39,9 @@ node src/cli.mjs scenes examples/sample-video/scenes.json --progress > "$sample/
   node src/cli.mjs review "$sample/sample.json"
 ```
 
-The result is `examples/sample-video/.traceframe/sample.mp4`, about 48 seconds at the standard preset. To refresh all takes after changing the page, fixtures, or Traceframe itself, update `defaults.appBuild` in the manifest. To replace one, pass `--retake` with its scene ID.
+The result is `examples/sample-video/.traceframe/sample.mp4`, about 55 seconds at the standard preset. To refresh all takes after changing the page, fixtures, or Traceframe itself, update `defaults.appBuild` in the manifest. To replace one, pass `--retake` with its scene ID.
 
-To replace the README video, review the recording and attach the approved MP4 to the public pull request description. Put the generated attachment URL on its own line in the README. Before merging, check that the video plays while signed out of GitHub.
+To replace the README video, review the recording and drop the approved MP4 into the description of a public pull request or a draft GitHub release. Put the generated `https://github.com/user-attachments/assets/…` URL on its own line in the README. Before merging, check that the video plays while signed out of GitHub. Keep the MP4 out of Git.
 
 The cursor, click pulse and sample icons are original work under the repository’s MIT license. The fixture and sample pages use [Inter](https://github.com/rsms/inter) under the [SIL Open Font License](examples/fonts/OFL.txt).
 
