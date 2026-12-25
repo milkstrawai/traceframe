@@ -13,6 +13,23 @@ const GAP = 0.3
 // How long after a line and its action ends their result may take to show on the page, in seconds.
 const SETTLE = 1
 
+// Snapshot the named subjects together, before speech or a cue can change the page.
+async function focusBox(focus, signal, checkPage) {
+  if (focus === undefined) return
+  const locators = Array.isArray(focus) ? focus : [focus]
+  if (!locators.length || locators.some(l => typeof l?.boundingBox !== 'function')) {
+    throw new TraceframeError('say() focus needs a locator or a non-empty array of locators.', { code: 'INVALID_FLOW' })
+  }
+  const boxes = await Promise.all(locators.map(async locator => {
+    checkPage?.(locator)
+    const box = await locator.boundingBox({ signal })
+    if (!box) throw new TraceframeError('The subject of say() focus must be visible.', { code: 'FLOW_TARGET_MISSING' })
+    return box
+  }))
+  const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y))
+  return { x, y, width: Math.max(...boxes.map(b => b.x + b.width)) - x, height: Math.max(...boxes.map(b => b.y + b.height)) - y }
+}
+
 // Resolve in spoken order before starting any action. Repeating a cue picks the next occurrence.
 function wordCues(text, cues) {
   if (!Array.isArray(cues) || !cues.length) throw new TraceframeError('say() cues must be a non-empty array.', { code: 'INVALID_FLOW' })
@@ -75,7 +92,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
     let turn = Promise.resolve()
 
     // Starts a line's speech and its action together.
-    async function startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid, cues }) {
+    async function startLine(text, { during, target, on, index, clickOptions, caption, captionText, avoid, focus, cues }) {
       flowSignal?.throwIfAborted()
       const calledAt = secondsSince(clock)
       const audio = speak(text)
@@ -83,7 +100,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       const stop = new AbortController()
       const signal = flowSignal ? AbortSignal.any([flowSignal, stop.signal]) : stop.signal
       const sleepUntil = (seconds, options) => delay(Math.max(0, seconds - secondsSince(clock)) * 1000, undefined, { signal, ...options })
-      const line = { text, caption, captionText, avoid, calledAt, acted: Boolean(cues) || typeof during === 'function' || index !== undefined }
+      const line = { text, caption, captionText, avoid, focus, calledAt, acted: Boolean(cues) || typeof during === 'function' || index !== undefined }
       let start = calledAt
       if (cues) {
         const times = wordStarts(text, await audio, rate)
@@ -99,6 +116,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
 
       async function speech() {
         if (index !== undefined) {
+          const { duration, dwell } = clickOptions
           const lead = (duration ?? MOVE_SECONDS) + (dwell ?? DWELL_SECONDS)
           // Set off when the word is due: by the text's guess, or by the audio's once it is ready. The guess's timer
           // need not keep Node running once the audio wins.
@@ -106,7 +124,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
           if (ready) await sleepUntil(calledAt + wordStart(text, index, ready, rate) - lead)
           // Press as the word is said, and never so early that the line would start before its turn.
           let wordAt
-          const pressAt = await click(target, { duration, dwell }, {
+          const pressAt = await click(target, clickOptions, {
             signal,
             async beforePress() {
               wordAt = wordStart(text, index, await audio, rate)
@@ -129,7 +147,8 @@ export function createNarration({ rate, speak, drawCaptions }) {
     }
 
     return async function say(text, options = {}) {
-      const { during, click: target, on, duration, dwell, caption, captionText, avoid, cues: requested } = typeof options === 'function' ? { during: options } : options
+      const { during, click: target, on, caption, captionText, avoid, focus, cues: requested, ...clickOptions } =
+        typeof options === 'function' ? { during: options } : options
       if (typeof text !== 'string' || !text.trim()) throw new TraceframeError('say() needs the text to speak.', { code: 'INVALID_FLOW' })
       if ((target === undefined) !== (on === undefined)) throw new TraceframeError('say() needs both click and on to click as a word is said.', { code: 'INVALID_FLOW' })
       const index = on === undefined ? undefined : wordIndex(text, on)
@@ -143,8 +162,10 @@ export function createNarration({ rate, speak, drawCaptions }) {
         throw new TraceframeError('say() captionText must be a non-empty string.', { code: 'INVALID_FLOW' })
       }
       const line = turn.then(async () => {
+        const subject = await focusBox(focus, flowSignal, checkPage)
         const box = captions && !caption ? await captionSubject(avoid, flowSignal, checkPage) : undefined
-        return startLine(text, { during, target, on, index, duration, dwell, caption, captionText, avoid: box, cues })
+        return startLine(text, { during, target, on, index, clickOptions,
+          caption, captionText, avoid: box ?? subject, focus: subject, cues })
       })
       turn = line.then(({ speech, audio }) => Promise.allSettled([speech, audio])).catch(() => {})
       const { speech, action } = await line
@@ -176,11 +197,13 @@ export function createNarration({ rate, speak, drawCaptions }) {
     })
     const audio = { path: runFiles(directory).narration, spoken }
     await writeNarration(track, rate, audio.path, signal)
-    if (!captions) return { audio }
+    const focus = spoken.flatMap(({ start, end }, i) => lines[i].focus ? [{ start, end, box: lines[i].focus }] : [])
+    const result = { audio, ...(focus.length && { focus }) }
+    if (!captions) return result
 
     const labels = spoken.map((line, i) => ({ ...line, position: lines[i].caption, avoid: lines[i].avoid }))
     const overlays = await renderLabels({ labels, draw: drawCaptions, changes, directory, prefix: 'caption', viewport, scale, trace, signal })
-    return { audio, captions: overlays }
+    return { ...result, captions: overlays }
   }
 
   return { narrator, finish, lines }
@@ -225,8 +248,8 @@ async function writeNarration(track, rate, path, signal) {
 
 // When a line's action left the page as it was: no new picture from its first press, or from its first action if it pressed
 // nothing, until SETTLE seconds after the line and its action end. A line whose action used a pointer or scroll helper
-// but pressed nothing is not judged, since pointing at something need not change the page; Traceframe cannot see key
-// presses. Presses and pointer use count while the action runs; the first picture, from before anything happened,
+// but made no pointer press is not judged, since pointing at something need not change the page. Keyboard shortcuts
+// don't count as pointer presses. Only actions during the line count; the first picture, from before anything happened,
 // never counts.
 function unchangedPage(line, end, trace, pictures) {
   if (!line.acted) return undefined

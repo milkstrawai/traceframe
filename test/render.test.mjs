@@ -78,7 +78,9 @@ test('shows a caption only while its line is spoken, at the nearest even pixel',
     await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg(),
       trace: { initialPointer: { x: 150, y: 110 }, moves: [], clicks: [], end: 0.9 },
       config: { video: { width, height, fps }, scale: 1, postRoll: 0, output },
-      captions: [{ path: image, start: 0.3, end: 0.6, x: 31, y: 41 }],
+      captions: [{ path: image, start: 0.3, end: 0.6, x: 31, y: 41 },
+        { path: image, start: 0.1, end: 0.3, x: 10, y: 10, command: true },
+        { path: image, start: 0.3, end: 0.6, x: 70, y: 10, command: true }],
     })
     const pixels = join(directory, 'pixels.gray')
     await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-pix_fmt', 'gray', '-f', 'rawvideo', pixels])
@@ -86,6 +88,10 @@ test('shows a caption only while its line is spoken, at the nearest even pixel',
     const inside = (frame) => frames[frame * width * height + 50 * width + 50]
     const shown = Array.from({ length: frames.length / (width * height) }, (_, frame) => inside(frame) < 30)
     assert.deepEqual(shown.map((dark, frame) => dark ? frame : -1).filter((frame) => frame >= 0), [9, 10, 11, 12, 13, 14, 15, 16, 17, 18])
+    // At exactly 0.3 seconds only the new command should be visible.
+    const badge = (frame, x) => frames[frame * width * height + 20 * width + x] < 30
+    assert.ok(badge(8, 20) && !badge(8, 80))
+    assert.ok(!badge(9, 20) && badge(9, 80))
     // Asked for at (31, 41), the 40×20 caption covers 32–71 across and 42–61 down.
     const pixel = (x, y) => frames[12 * width * height + y * width + x]
     for (const [x, y] of [[32, 42], [71, 42], [32, 61], [71, 61]]) assert.ok(pixel(x, y) < 30, `inside at ${x}, ${y}`)

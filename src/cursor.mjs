@@ -40,9 +40,8 @@ export function cursorFades(trace, spoken, duration, zooms = []) {
   let activeUntil = 0
   function pause(until, resume) {
     const visibleUntil = Number((activeUntil + IDLE).toFixed(6))
-    // A close-up can start before the next gesture. Show the arrow by
-    // then, without treating camera movement as pointing during speech.
-    const zoom = zooms.find(z => z.start > activeUntil && z.start < until)
+    // A click zoom anticipates a gesture. A spoken explanation can stand alone.
+    const zoom = zooms.find(z => !z.focus && z.start > activeUntil && z.start < until)
     const show = resume ? Number(((zoom?.start ?? until) - FADE_IN).toFixed(6)) : until
     if (show - visibleUntil < FADE_OUT + HIDDEN) return
     // Bypass the fade-out once the fade-in takes over. Otherwise its

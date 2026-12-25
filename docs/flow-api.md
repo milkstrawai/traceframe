@@ -23,7 +23,8 @@ The default function receives a Playwright `page`, an `AbortSignal` named `signa
 | --- | --- |
 | `move({ x, y }, { duration })` | Move to a point inside the viewport. |
 | `hover(locator, { duration })` | Move to an element. |
-| `click(locator, { duration, dwell })` | Move, pause, and click. |
+| `click(locator, options)` | Move, pause, and [click](#pointer), including right-clicks and double-clicks. |
+| `press(shortcut)` | Send a [keyboard shortcut](#keyboard-shortcuts) and show its keys. |
 | `drag(source, destination, { duration, dwell })` | [Drag an element](#dragging) to another element or a viewport point. |
 | `scroll(locator, { block, duration })` | Bring an element into view without moving the pointer. |
 | `switchPage(page)` | Continue in another tab or [popup](recording-flows.md#recording-a-popup) in the same context. Returns the active page. |
@@ -38,9 +39,32 @@ Options objects are optional. Use locators from the active page after `switchPag
 
 Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse.move()`, and `locator.dragTo()` bypass the pointer overlay, [click sounds](recording-flows.md#cursor-and-click-effects) and [automatic zoom](recording-flows.md#automatic-zoom). Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
 
-- Moving takes 0.5 seconds by default. `hover` and `click` skip the move when the pointer is already inside the target’s box.
+- Moving takes 0.5 seconds by default. Set `duration` to change it. On wide elements such as headings, cells and buttons, `hover`, `click` and word cues aim at the first visible label when the center would land in empty space. For rows with nested controls, target the specific button or link. The helpers skip the move when the pointer is already on the label or, for other targets, inside the target’s box.
 - `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
+- Await each pointer helper. If another Traceframe helper moves the pointer or switches pages before a press, the click stops. Direct Playwright mouse movements bypass this check.
 - A covered click fails with `FLOW_TARGET_OBSCURED`. `hover` doesn’t check for covers. Wait for a dialog to close or [scroll the target clear](recording-flows.md#reveal-a-clipped-target).
+
+Use the same helper for special clicks. A short label identifies the gesture, just like a [keyboard shortcut](#keyboard-shortcuts).
+
+```js
+await click(lastRow, { modifiers: ['Shift'] })
+await click(selection, { button: 'right' })
+await press('Escape')
+await click(documentTitle, { clickCount: 2 })
+await click(pinButton, { zoom: false })
+```
+
+Right-click works for a page’s own context menu. Chromium’s native menus are outside the recording. A double-click sends two left presses with separate pulses and optional sounds. Traceframe stops before the second press if the first disables or replaces the control. Pass `zoom: false` to keep a click wide even with [automatic zoom](recording-flows.md#automatic-zoom) enabled.
+
+### Keyboard shortcuts
+
+`await press('ControlOrMeta+k')` opens a command palette in apps that bind it. The helper sends the shortcut to the active page and returns as soon as the keys are released. Leave a short pause if viewers need time to read the result.
+
+The keys appear for up to 1.4 seconds or until the next command. Repeating the same command keeps its label visible. Traceframe looks for a spot away from the pointer and the response. If every position would cover a caption or its subject, it skips the label.
+
+Use `Control`, `Meta`, `Shift`, `Alt` or `ControlOrMeta` (Command on macOS, Control elsewhere) in shortcuts and click modifiers. Combine them with a letter, digit, punctuation mark or command key, as in `Control+Shift+P` or `Control++`. Shift determines the case of a letter. Command keys also work alone, including `Enter`, `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, the arrow keys, `Home`, `End`, `PageUp`, `PageDown` and `F1` through `F12`.
+
+With [`--click-sound`](recording-flows.md#cursor-and-click-effects), each `press()` plays one soft keystroke, even for a combination like `Control+Shift+P`. Use Playwright for ordinary [typing](recording-flows.md#type-and-upload-files). Direct Playwright calls add no labels or sounds. Anything typed into visible fields still appears in the recording.
 
 ### Dragging
 
@@ -82,7 +106,7 @@ When an explicit `scroll()` stalls or receives too few frames, Traceframe warns 
 | Limit | Value |
 | --- | --- |
 | Default function, including speech and waits | 120 seconds. Raise with `--flow-timeout 300` or `flowTimeout: 300`. Playwright’s own timeouts still apply. |
-| Pointer events per flow | 100 moves and 100 clicks. A drag uses one move plus the approach if needed. Clicks and hover cues also count when they move the pointer. |
+| Pointer events per flow | 100 moves and 100 clicks. A double-click counts twice. A drag uses one move plus the approach if needed. Clicks and hover cues also count when they move the pointer. |
 | Individual `duration`, `dwell`, or `wait` | Up to 30 seconds. Zero is valid for dwell, wait, and scroll duration. |
 
 Call `mark('reply visible')` when the result appears. The summary records `{ name, at }` in call order, with `at` in seconds from the first frame. Names must be nonempty. Repeated names are allowed, but a [cut](cli-and-api.md#cut-waits-and-hold-the-result) needs a unique name. Marks stop when the flow returns, throws, settles asynchronously, or is cancelled. To create MP4 chapters, use [scenes](cli-and-api.md#scenes).
@@ -125,12 +149,32 @@ With `click` and `on`, **`during` starts before the click**. Here, `reply.waitFo
 | Option | Behavior |
 | --- | --- |
 | `during` | Run a function alongside speech. Pass it directly as the second argument or use `{ during }`. If the action fails, `say` rejects immediately and omits unfinished speech. A nested `say` queues behind the current speech. |
-| `click`, `on` | Click a locator on the first case-insensitive match of a spoken word or phrase. Supply both options. `duration` and `dwell` work as for `click()`. |
+| `click`, `on` | Click a locator on the first case-insensitive match of a spoken word or phrase. Supply both options. The first press lands on the word. The [click options](#pointer) also work here. |
+| `focus` | [Frame the subject](#narration-focus) for the spoken line. Pass a visible locator or a nonempty array of locators. |
 | `cues` | [Time actions to several words](#word-cues) in one line. Use this separately from `during` and `click`. |
 | `captionText` | Display different text, e.g. speak `'sixty-three cents'` and show `'$0.63'`. For a name, use phonetic spelling in the spoken line and the correct spelling here. Clicks and cues match the spoken text. |
 | `avoid`, `caption` | Choose [caption placement](#captions) for this line. |
 
 [Phonon](https://huggingface.co/gradium/phonon-31m-en) reads English, including numbers and common abbreviations. It supplies no word timings. Traceframe estimates word starts from the text and audio. In a test of 24 lines, the median error was 0.05 seconds and the largest was 0.21 seconds.
+
+### Narration focus
+
+When the narrator explains a result, name what the viewer should see. The camera chooses the crop and timing. No click, pointer movement, or `--auto-zoom` flag is required.
+
+```js
+await say('Savings reached forty-eight hundred dollars.', { focus: savingsAmount })
+await say('Compare revenue, expenses, and profit.', {
+  focus: [revenue, expenses, profit],
+})
+```
+
+Traceframe measures the subjects just before the line begins. Wait for them to appear and finish scrolling first. Nearby lines can share one steady view. A scroll between lines separates the shots. If a comparison is too wide, a caption would cover it, or there’s too little time for a smooth zoom, the camera stays wide. A drag, scroll, page switch or `zoom: false` click during the explanation also keeps it wide.
+
+Leave a short pause before the next action if it needs its own close-up. If a click or shortcut opens a panel during the line, Traceframe also tries to keep the panel in view.
+
+Focus works with voice captions off. With captions on, it also guides automatic caption placement unless you specify `avoid` or `caption`.
+
+Use `focus` for framing and [word cues](#word-cues) to point at each item in turn. They work together.
 
 ### Word cues
 

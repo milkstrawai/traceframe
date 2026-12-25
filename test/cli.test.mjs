@@ -55,7 +55,7 @@ Options:
   --keep-loading-flashes       Keep brief white or black screens during navigation
   --adaptive-cursor            Enlarge the pointer in wide shots and ease back during zooms
   --hide-idle-cursor           Fade the pointer out during long pauses
-  --click-sound                Add press and release sounds to clicks and drags
+  --click-sound                Add sounds to click(), drag() and press()
   --click-volume <0–2>         Volume multiplier for --click-sound (default: 1)
   --capture-diagnostics        Include frame delivery cadence and gaps in the JSON summary
   --post-roll <seconds>        Tail after the flow (default: 0.3)
@@ -70,7 +70,7 @@ Options:
 The flow module must export a default function. It may also export
 ready({ page, signal }) to establish state before capture and initialPointer
 { x, y } to set where the cursor starts.
-The flow helpers are move(), hover(), click(), drag(), scroll(), switchPage(),
+The flow helpers are move(), hover(), click(), press(), drag(), scroll(), switchPage(),
 mark(), wait(), caption(), and say().
 Export voice = true to speak and caption each say() line. Voice needs
 phonon-tts beside Traceframe, not in your project: run

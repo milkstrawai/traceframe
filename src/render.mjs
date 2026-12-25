@@ -25,9 +25,8 @@ const OVERLAY_COLORS = 'out_color_matrix=bt709:out_range=tv'
 export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [], zooms, hiddenFlashes }) {
   const { fps } = config.video
   const { filter: filterPath, clicks: clickPath } = runFiles(directory)
-  const presses = config.clickVolume ? pointerPresses(trace) : []
-  const clickVolume = presses.length ? config.clickVolume : 0
-  const soundEnd = clickVolume ? await writeClicks(clickPath, presses) : 0
+  const soundEnd = config.clickVolume ? await writeClicks(clickPath, trace) : 0
+  const clickVolume = soundEnd ? config.clickVolume : 0
   const outputDuration = Math.max(1 / fps, trace.end + config.postRoll, soundEnd, ...trace.clicks.map((click) => click.at + CLICK.duration))
   if (audio && audio.offset >= outputDuration) {
     throw new TraceframeError(`Audio offset ${audio.offset} seconds starts at or after the video's end (${number(outputDuration)} seconds). Reduce its offset.`, { code: 'AUDIO_OUTSIDE_VIDEO' })
@@ -80,7 +79,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
     }
     signal?.throwIfAborted()
     await rename(outputTemp, config.output)
-    return duration
+    return { duration, hasAudio }
   } catch (error) {
     await rm(outputTemp, { force: true })
     throw error
@@ -130,7 +129,9 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   const fixed = []
   captions.forEach((caption, index) => {
     const start = number(caption.start)
-    const show = `between(t,${start},${number(caption.end)})`
+    // A new command can replace the previous one on this very frame.
+    const end = number(caption.end)
+    const show = caption.command ? `gte(t,${start})*lt(t,${end})` : `between(t,${start},${end})`
     const position = `overlay=x=${evenPixel(caption.x)}:y=${evenPixel(caption.y)}:${overlay}`
     const shots = zooms.filter(zoom => overlapsZoom(zoom, caption))
     const active = shots.length ? zoomFrames(shots, fps) : ''
@@ -178,19 +179,37 @@ function quoteFilterValue(value) {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 
-// Write the two short sounds on a sparse mono track, leaving even long drags silent
-// in between. A rapid second press can cut short the tail of the previous release.
-async function writeClicks(path, presses) {
-  const down = await readFile(join(ASSETS, 'click.pcm'))
-  const up = await readFile(join(ASSETS, 'release.pcm'))
-  const track = await open(path, 'w')
-  const sample = t => Math.max(0, Math.round(t * 48000))
+// Write short sounds on a sparse mono track. Both keyboard samples include
+// 18 ms of travel before contact and the natural return of the key.
+async function writeClicks(path, trace) {
+  const sounds = pointerPresses(trace).flatMap(({ at, releasedAt }) => [
+    { at, name: 'click' }, { at: releasedAt, name: 'release' },
+  ])
+  for (const { at, keyboard, keys } of trace.badges ?? []) {
+    if (keyboard) sounds.push({ at: at - 0.018, name: keys.length > 1 ? 'shortcut' : 'key' })
+  }
+  if (!sounds.length) return 0
+  const clips = {}
+  const track = await open(path, 'w+')
+  let end = 0
   try {
-    for (const { at, releasedAt } of presses) {
-      await track.write(down, 0, down.length, sample(at) * 2)
-      await track.write(up, 0, up.length, sample(releasedAt) * 2)
+    for (const { at, name } of sounds.sort((a, b) => a.at - b.at)) {
+      const clip = clips[name] ??= await readFile(join(ASSETS, name + '.pcm'))
+      const start = Math.max(0, Math.round(at * 48000)) * 2
+      // A shortcut just after a click can overlap the mouse release. Keep both.
+      let data = clip
+      if (start < end) {
+        data = Buffer.alloc(clip.length)
+        await track.read(data, 0, data.length, start)
+        for (let i = 0; i < data.length; i += 2) {
+          const mixed = data.readInt16LE(i) + clip.readInt16LE(i)
+          data.writeInt16LE(Math.max(-32768, Math.min(32767, mixed)), i)
+        }
+      }
+      await track.write(data, 0, data.length, start)
+      end = Math.max(end, start + data.length)
     }
-    return (sample(presses.at(-1).releasedAt) + up.length / 2) / 48000
+    return end / 2 / 48000
   } finally {
     await track.close()
   }

@@ -16,6 +16,9 @@ export const DWELL_SECONDS = 0.25
 const PRESS_HOLD_MS = 100
 const MOVE_SAMPLE_MS = 1000 / 30
 const pendingTimedScrolls = new WeakMap()
+// A label or custom widget inside a row can have its own click action.
+const CONTROLS = 'a, button, input, textarea, select, label, summary, [tabindex], [contenteditable], [onclick], ' +
+  '[role]:not([role="img"], [role="presentation"], [role="none"])'
 
 export async function loadFlow(path, viewport) {
   let module
@@ -49,9 +52,35 @@ function voiceSettings(voice) {
 // Times are seconds from `clock`, the epoch milliseconds of the first video frame.
 // Targets ({ at, box }) are the elements captions keep clear of. A stationary target
 // is already under the pointer. A target without a box ends the one before.
-// Transitions ({ start, end }) mark scrolls, page switches and drags, when the camera should stay wide.
+// Transitions ({ start, end }) mark scrolls, page switches, drags and clicks that must stay wide.
 export function createTrace(initialPointer) {
-  return { initialPointer, moves: [], clicks: [], drags: [], targets: [], marks: [], transitions: [] }
+  return { initialPointer, moves: [], clicks: [], drags: [], badges: [], targets: [], marks: [], transitions: [] }
+}
+
+function modifierKeys(modifiers) {
+  if (!Array.isArray(modifiers) || modifiers.some(key => !['Shift', 'Alt', 'Control', 'Meta', 'ControlOrMeta'].includes(key))) {
+    throw new TraceframeError('Use Shift, Alt, Control, Meta or ControlOrMeta as modifiers.', { code: 'INVALID_FLOW' })
+  }
+  const primary = process.platform === 'darwin' ? 'Meta' : 'Control'
+  return [...new Set(modifiers.map(key => key === 'ControlOrMeta' ? primary : key))]
+}
+
+async function withModifiers(keyboard, modifiers, action) {
+  const held = []
+  try {
+    for (const key of modifiers) {
+      await keyboard.down(key)
+      held.push(key)
+    }
+    return await action()
+  } finally {
+    for (const key of held.reverse()) await keyboard.up(key)
+  }
+}
+
+function keyNames(modifiers, action) {
+  const names = { Control: 'Ctrl', Meta: process.platform === 'darwin' ? 'Cmd' : 'Meta', Escape: 'Esc' }
+  return [...modifiers, action].map(key => names[key] ?? (key.length === 1 ? key.toUpperCase() : key))
 }
 
 export function secondsSince(clock) {
@@ -108,17 +137,19 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     const seconds = durationSeconds(duration ?? MOVE_SECONDS, `${name} duration`)
     const target = await findTarget(locator, moveSignal, handles)
     const at = secondsSince(clock)
-    // A person does not chase a target that shifts under a pointer already on it.
-    if (pointInsideBox(pointer, target.box)) {
+    const text = name !== 'drag' && target.box.width >= 120
+    const aim = await aimPoint(target, text)
+    // Stay put on a label, but don't treat the empty part of a wide row as its text.
+    if (pointInsideBox(pointer, aim.label ?? target.box)) {
       trace.targets.push({ at, box: target.box, stationary: true })
       return pointer
     }
-    let point = await aimPoint(target)
+    let { point } = aim
     if (!insideViewport(point, viewport)) {
-      const aim = await reveal(target.element, locator, moveSignal, handles)
+      const revealed = await reveal(target.element, locator, moveSignal, handles, text)
       trace.transitions.push({ start: at, end: secondsSince(clock) })
-      if (!aim.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
-      point = aim.point
+      if (!revealed.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+      point = revealed.point
     }
     // A word cue can leave less than a full move after locating or revealing the target.
     const travel = arriveAt === undefined ? seconds : Math.min(seconds, Math.max(MOVE_SAMPLE_MS / 1000, arriveAt - secondsSince(clock)))
@@ -147,15 +178,15 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
 
   async function dropTarget(to, handles) {
     const target = await findTarget(to, signal, handles)
-    const point = await aimPoint(target)
+    const { point } = await aimPoint(target, false)
     if (!insideViewport(point, viewport)) {
       throw new TraceframeError('The drop target’s center is outside the viewport. Bring it into view with the source or pass a visible { x, y } point.', { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
     }
-    await assertReceivesPointer(target.element, to, point, handles, false)
+    await assertReceivesPointer(target.element, to, point, handles)
     return { point, box: target.box }
   }
 
-  async function readyToPress(handles, locator, name, { duration, dwell, to }, line) {
+  async function readyToPress(handles, locator, name, { duration, dwell, to, zoom }, line) {
     const pause = durationSeconds(dwell ?? DWELL_SECONDS, `${name} dwell`, { allowZero: true })
     const destination = name === 'drag' ? dragDestination(to) : undefined
     async function preparePress() {
@@ -170,8 +201,8 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
         throw fromTimeout(error, `${locator} stayed disabled.`, 'FLOW_TARGET_DISABLED')
       })
       const drop = destination?.locator ? await dropTarget(destination.locator, handles) : destination
-      const context = await assertReceivesPointer(element, locator, point, handles, autoZoom && !drop)
-      return { point, element, context, dwellAt, drop }
+      const { context, box } = await assertReceivesPointer(element, locator, point, handles, { autoZoom: autoZoom && zoom !== false && !drop })
+      return { point, element, context, box, dwellAt, drop }
     }
     return preparePress().catch(error => {
       signal?.throwIfAborted()
@@ -181,11 +212,11 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     })
   }
 
-  async function holdButton(action, dragWatcher) {
+  async function holdButton(action, { dragWatcher, ...options } = {}) {
     const { mouse } = page
     const at = secondsSince(clock)
     signal?.throwIfAborted()
-    await mouse.down()
+    await mouse.down(options)
     let releasedAt
     try {
       await sleep(PRESS_HOLD_MS)
@@ -196,26 +227,65 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       throw error
     } finally {
       releasedAt = secondsSince(clock)
-      await mouse.up()
+      await mouse.up(options)
     }
     return { at, releasedAt }
   }
 
   // say() waits for the spoken word after the dwell, and can cancel up to the press.
-  const press = withHandles(async (handles, locator, options = {}, line = {}) => {
-    assertBelowLimit(trace.clicks, LIMITS.maxClicks, 'click')
-    const { point, element, context, dwellAt } = await readyToPress(handles, locator, 'click', options, line)
+  const clickTarget = withHandles(async (handles, locator, options = {}, line = {}) => {
+    const { button = 'left', clickCount = 1, modifiers = [], zoom } = options
+    if (!['left', 'right'].includes(button) || ![1, 2].includes(clickCount) || (button === 'right' && clickCount === 2) ||
+      (zoom !== undefined && zoom !== false)) {
+      throw new TraceframeError('Use a left, double left or right click, with optional zoom: false.', { code: 'INVALID_FLOW' })
+    }
+    const keys = modifierKeys(modifiers)
+    assertBelowLimit(trace.clicks, LIMITS.maxClicks, 'click', clickCount)
+    const { point, element, context, box, dwellAt } = await readyToPress(handles, locator, 'click', options, line)
+    // A modifier or first click can put a different control inside the very same row.
+    let sameReceiver
+    if (keys.length || clickCount === 2) {
+      sameReceiver = await element.evaluateHandle(watchReceiver, { ...relativePoint(point, box), controls: CONTROLS })
+      handles.push(sameReceiver)
+    }
     line.signal?.throwIfAborted()
-    const timing = await holdButton(async () => {
+    async function checkPressed() {
       // A press style such as :active { scale: 0.95 } can shrink the target out from under a pointer near its edge.
       // A target that disappears when pressed, such as an option that closes its list, has already taken the press.
       const pressed = await element.boundingBox()
       if (pressed && !pointInsideBox(point, pressed)) {
         throw new TraceframeError(`${locator} moved away from the pointer when pressed. Click nearer its center.`, { code: 'FLOW_TARGET_MOVED' })
       }
+    }
+    async function sendPress(count, start) {
+      if (keys.length || count === 2) {
+        await assertReceivesPointer(element, locator, point, handles, { sameReceiver })
+        if (!await element.isEnabled()) {
+          throw new TraceframeError(`${locator} became disabled before the press.`, { code: 'FLOW_TARGET_DISABLED' })
+        }
+      }
+      // A concurrent narration action can switch tabs or move the mouse.
+      line.signal?.throwIfAborted()
+      checkPage(locator)
+      if (pointer.x !== point.x || pointer.y !== point.y) {
+        throw new TraceframeError('The pointer moved before the press.', { code: 'FLOW_TARGET_MOVED' })
+      }
+      const press = await holdButton(checkPressed, { button, clickCount: count })
+      trace.clicks.push({ dwellAt: start, ...press, point, ...(count === 1 && context && { context }) })
+      if (zoom === false) trace.transitions.push({ start, end: press.releasedAt })
+      return press
+    }
+    const at = await withModifiers(page.keyboard, keys, async () => {
+      const first = await sendPress(1, dwellAt)
+      if (clickCount === 2) {
+        await delay(80, undefined, { signal: line.signal ?? signal })
+        await sendPress(2, first.releasedAt)
+      }
+      return first.at
     })
-    trace.clicks.push({ dwellAt, ...timing, point, ...(context && { context }) })
-    return timing.at
+    const action = button === 'right' ? 'Right-click' : clickCount === 2 ? 'Double-click' : 'Click'
+    if (keys.length || action !== 'Click') trace.badges.push({ at, keys: keyNames(keys, action) })
+    return at
   })
 
   return {
@@ -230,7 +300,27 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       await moveTo(locator, options.duration, 'hover', handles)
     }),
     async click(locator, options) {
-      await press(locator, options)
+      await clickTarget(locator, options)
+    },
+    async press(shortcut) {
+      // A final plus is itself a key, as in Control++.
+      const parts = typeof shortcut === 'string' ? shortcut.split(/\+(?!$)/) : []
+      const key = parts.pop()
+      const keys = modifierKeys(parts)
+      // Only display explicit commands. Never listen to the page's keyboard or capture typed text.
+      if (!key || !(/^(Enter|Escape|Tab|Space|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(Left|Right|Up|Down)|F([1-9]|1[0-2]))$/.test(key)
+        || (keys.length && /^[!-~]$/.test(key)))) {
+        throw new TraceframeError('press() needs a shortcut such as Control+k or a command key such as Escape. Use Playwright for typing.', { code: 'INVALID_FLOW' })
+      }
+      signal?.throwIfAborted()
+      await withModifiers(page.keyboard, keys, async () => {
+        signal?.throwIfAborted()
+        const at = secondsSince(clock)
+        // Playwright sends the supplied character verbatim, even with Shift down.
+        const letter = keys.includes('Shift') ? key.toUpperCase() : key.toLowerCase()
+        await page.keyboard.press(key.length === 1 ? letter : key)
+        trace.badges.push({ at, keys: keyNames(keys, key), keyboard: true })
+      })
     },
     drag: withHandles(async (handles, from, to, { duration = 0.8, dwell } = {}) => {
       if (typeof from?.elementHandle !== 'function') {
@@ -250,7 +340,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
           trace.targets.push({ at: secondsSince(clock), box: drop.box })
           await movePointer(drop.point, seconds, { drag: true })
           await sleep(PRESS_HOLD_MS)
-        }, watcher)
+        }, { dragWatcher: watcher })
         trace.drags.push({ dwellAt, ...timing })
       } finally {
         await watcher.evaluate(w => w.stop()).catch(() => {})
@@ -313,7 +403,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       await sleep(durationSeconds(seconds, 'wait', { allowZero: true }) * 1000)
     },
     say: narration?.narrator({
-      clock, signal, click: press, captions, checkPage,
+      clock, signal, click: clickTarget, captions, checkPage,
       point: withHandles((handles, locator, arriveAt, signal) => moveTo(locator, undefined, 'hover', handles, { arriveAt, signal })),
     }) ?? (async () => {
       throw new TraceframeError('say() needs voice: export voice = true from the flow file, or pass voice: true to recordPage.', { code: 'INVALID_FLOW' })
@@ -368,8 +458,8 @@ function fromTimeout(error, message, code) {
   return error?.name === 'TimeoutError' ? new TraceframeError(message, { code, cause: error }) : error
 }
 
-function assertBelowLimit(events, limit, type) {
-  if (events.length >= limit) {
+function assertBelowLimit(events, limit, type, count = 1) {
+  if (events.length + count > limit) {
     throw new TraceframeError(`Flow has more than ${limit} ${type} events.`, { code: 'FLOW_LIMIT' })
   }
 }
@@ -401,20 +491,63 @@ function pointInsideBox(point, box) {
 }
 
 // Aim at the middle of the first line box, as Playwright does, so a link that wraps onto two lines is not missed.
-async function aimPoint({ element, box }) {
-  const offset = await element.evaluate((target) => {
+async function aimPoint({ element, box }, text) {
+  const offset = await element.evaluate((target, controls) => {
     const bounds = target.getBoundingClientRect()
     const first = target.getClientRects()[0] ?? bounds
+    const x = first.left + first.width / 2, y = first.top + first.height / 2
+    // A heading or cell can span the whole page. Use the ink of its first visible
+    // label when the usual aim lands in whitespace. Keep complex controls centered.
+    let label
+    if (controls && target instanceof HTMLElement && !target.isContentEditable &&
+      !target.matches('input, textarea, select, [role="slider"]') && !target.querySelector(controls)) {
+      const root = target.getRootNode()
+      const center = root.elementFromPoint(x, y)
+      const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        let parent = node.parentElement
+        if (!node.data.trim() || parent.closest('[aria-hidden="true"], svg')) continue
+        while (parent !== target && getComputedStyle(parent).display === 'contents') parent = parent.parentElement
+        if (!parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+        range.setStart(node, node.data.search(/\S/))
+        range.setEnd(node, node.data.trimEnd().length)
+        const rect = range.getClientRects()[0]
+        if (!rect) continue
+        // A text range includes the part hidden by an ellipsis. Check that the
+        // visible part can actually receive the pointer before leaving the center.
+        const boxes = [bounds, rect]
+        for (let el = parent; el !== target; el = el.parentElement) {
+          if (el === parent || getComputedStyle(el).overflow !== 'visible') boxes.push(el.getBoundingClientRect())
+        }
+        const left = Math.max(...boxes.map(b => b.left)), right = Math.min(...boxes.map(b => b.right))
+        const top = Math.max(...boxes.map(b => b.top)), bottom = Math.min(...boxes.map(b => b.bottom))
+        if (right - left < 2 || bottom - top < 2) continue
+        const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+        if (!parent.contains(hit)) continue
+        // Keep an existing hit on a different column, chart or list item.
+        if (center?.contains(node) && (x < left - 12 || x > right + 12 || y < top - 12 || y > bottom + 12)) {
+          label = { x: (left - bounds.x) / bounds.width, y: (top - bounds.y) / bounds.height,
+            width: (right - left) / bounds.width, height: (bottom - top) / bounds.height }
+        }
+        break
+      }
+    }
     // As fractions of the element's size, because a scaled iframe makes the page box a different size than the element's own.
-    return { x: (first.left + first.width / 2 - bounds.left) / bounds.width, y: (first.top + first.height / 2 - bounds.top) / bounds.height }
-  })
-  return { x: box.x + offset.x * box.width, y: box.y + offset.y * box.height }
+    return { x: (x - bounds.left) / bounds.width, y: (y - bounds.top) / bounds.height, label }
+  }, text && CONTROLS)
+  if (offset.label) {
+    const label = { x: box.x + offset.label.x * box.width, y: box.y + offset.label.y * box.height,
+      width: box.width * offset.label.width, height: box.height * offset.label.height }
+    return { label, point: { x: label.x + label.width / 2, y: label.y + label.height / 2 } }
+  }
+  return { point: { x: box.x + offset.x * box.width, y: box.y + offset.y * box.height } }
 }
 
-async function reveal(element, locator, signal, handles) {
+async function reveal(element, locator, signal, handles, text) {
   // Content loading above a pointer target can push its aim point out of view again.
-  const first = await scrollAndObserve(element, locator, signal, handles, 'center')
-  return first.visible ? first : scrollAndObserve(first.element, locator, signal, handles, 'center')
+  const first = await scrollAndObserve(element, locator, signal, handles, 'center', text)
+  return first.visible ? first : scrollAndObserve(first.element, locator, signal, handles, 'center', text)
 }
 
 // `measure` starts a scroll measurement and returns the function that ends it with the target's travel in CSS pixels.
@@ -462,9 +595,9 @@ async function alignScrollTarget(locator, signal, handles, block, duration, meas
   throw new TraceframeError(`${locator} kept changing while it was scrolled into view.`, { code: 'FLOW_TARGET_MOVED' })
 }
 
-async function scrollAndObserve(element, locator, signal, handles, block) {
+async function scrollAndObserve(element, locator, signal, handles, block, text) {
   const target = await scrollIntoView(element, locator, signal, handles, block)
-  const point = await aimPoint(target)
+  const { point } = await aimPoint(target, text)
   const visibility = await target.element.evaluate((node, offset) => new Promise((resolve) => {
     new IntersectionObserver(([entry], observer) => {
       observer.disconnect()
@@ -701,14 +834,37 @@ function findScrolledTarget(locator, signal, handles) {
   })
 }
 
-async function assertReceivesPointer(element, locator, point, handles, autoZoom) {
+// The same shadow host may expose a different inner button after a press.
+function watchReceiver(target, { x, y, controls }) {
+  const rect = target.getBoundingClientRect()
+  function receiverAt(x, y) {
+    let hit = target.getRootNode().elementFromPoint(x, y)
+    while (hit?.shadowRoot) {
+      const inner = hit.shadowRoot.elementFromPoint(x, y)
+      if (!inner || inner === hit) break
+      hit = inner
+    }
+    // A button can repaint its label. Its role may be on the shadow host.
+    for (let node = hit; node; node = node.assignedSlot ?? node.parentElement ?? node.getRootNode().host) {
+      if (node.matches(controls)) return node
+      if (node === target) break
+    }
+    return hit
+  }
+  const first = receiverAt(rect.left + x * rect.width, rect.top + y * rect.height)
+  return (x, y) => receiverAt(x, y) === first
+}
+
+async function assertReceivesPointer(element, locator, point, handles, { autoZoom, sameReceiver } = {}) {
   const box = await element.boundingBox()
   if (!box || !pointInsideBox(point, box)) {
     throw new TraceframeError(`${locator} moved before the press.`, { code: 'FLOW_TARGET_MOVED' })
   }
-  const hit = await element.evaluate((target, { x, y, autoZoom, box }) => {
+  const hit = await element.evaluate((target, { x, y, autoZoom, box, sameReceiver }) => {
     const rect = target.getBoundingClientRect()
-    let current = target.getRootNode().elementFromPoint(rect.left + x * rect.width, rect.top + y * rect.height)
+    const px = rect.left + x * rect.width, py = rect.top + y * rect.height
+    if (sameReceiver && !sameReceiver(px, py)) return false
+    let current = target.getRootNode().elementFromPoint(px, py)
     while (current && !target.contains(current)) {
       current = current.assignedSlot ?? current.parentElement ?? current.getRootNode().host ?? null
     }
@@ -725,11 +881,12 @@ async function assertReceivesPointer(element, locator, point, handles, autoZoom)
       x: box.x + (bounds.x - rect.x) * sx, y: box.y + (bounds.y - rect.y) * sy,
       width: bounds.width * sx, height: bounds.height * sy,
     } }
-  }, { ...relativePoint(point, box), autoZoom, box })
+  }, { ...relativePoint(point, box), autoZoom, box, sameReceiver })
   if (!hit || !(await framesReceivePointer(element, point, handles))) {
+    if (sameReceiver) throw new TraceframeError(`The control under the pointer changed before pressing ${locator}.`, { code: 'FLOW_TARGET_OBSCURED' })
     throw new TraceframeError(`${locator} is covered at the pointer location. If a dialog or toast covers it, wait until it closes. If a panel clips it or a sticky header or bar covers it, call scroll() on the target first.`, { code: 'FLOW_TARGET_OBSCURED' })
   }
-  return hit.context
+  return { context: hit.context, box }
 }
 
 async function framesReceivePointer(element, point, handles) {

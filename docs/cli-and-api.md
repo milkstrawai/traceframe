@@ -47,8 +47,8 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--keep-loading-flashes` | `keepLoadingFlashes` | Show [brief blank screens during navigation](recording-flows.md#loading-flashes) as captured. Off by default. |
 | `--adaptive-cursor` | `adaptiveCursor` | [Enlarge the pointer](recording-flows.md#cursor-and-click-effects) by up to 40% in wide shots. Off by default. |
 | `--hide-idle-cursor` | `hideIdleCursor` | Fade the pointer out during long pauses. Off by default. |
-| `--click-sound` | `clickSound` | Add press and release sounds to [clicks and drags](flow-api.md#pointer). Off by default. |
-| `--click-volume <0–2>` | `clickVolume` | Gain for enabled click sounds. Defaults to 1. Use 0.5 for half the amplitude or 0 to mute. |
+| `--click-sound` | `clickSound` | Add sounds to [clicks and drags](flow-api.md#pointer) and [keyboard commands](flow-api.md#keyboard-shortcuts). Off by default. |
+| `--click-volume <0–2>` | `clickVolume` | Gain for mouse and keyboard sounds. Defaults to 1. Use 0.5 for half the amplitude or 0 to mute. |
 | `--capture-diagnostics` | `captureDiagnostics` | Include [`captureStats`](performance.md#capture-diagnostics) in the summary. |
 | `--progress` | `onProgress` | [Progress events](#progress) on stderr or a synchronous callback. |
 | — | `signal` | An `AbortSignal` for [cancellation](#errors-and-cancellation). |
@@ -78,8 +78,9 @@ By default Traceframe removes temporary files when the take ends. To keep them, 
 | `capture.mkv` | Raw frames including loading flashes, before overlays. Can be incomplete after interruption. |
 | `render.filter` | FFmpeg filter instructions for export. |
 | `narration.wav` | Synthesized voice track. |
-| `clicks.pcm` | Click sounds before volume adjustment, when used. Signed 16-bit little-endian mono at 48 kHz. |
+| `clicks.pcm` | Mouse and keyboard sounds before volume adjustment, when used. Signed 16-bit little-endian mono at 48 kHz. |
 | `caption-<n>.png`, `silent-caption-<n>.png` | Burned-in caption images for spoken and silent lines. |
+| `command-<n>.png` | Labels for shortcuts and special clicks. |
 | `failure.png` | Best-effort screenshot if navigation, setup, or capture fails and the page can still respond. |
 | `failure.json` | Error and [diagnostics](#errors-and-cancellation) for a failed attempt, when writing succeeds. |
 
@@ -96,9 +97,9 @@ Cancellation skips the failure report. Invalid settings, flow loading errors, an
 | `crf`, `encoderPreset` | x264 export settings. |
 | `startedAt` | First frame’s timestamp in epoch milliseconds. Cue times are seconds from this frame. |
 | `marks` | Named [timestamps](flow-api.md#timing-and-limits) as `{ name, at }`. |
-| `moveCount`, `clickCount`, `dragCount` | Recorded pointer moves, clicks and drags. A drag counts as one or two moves and zero clicks. |
+| `moveCount`, `clickCount`, `dragCount` | Recorded pointer moves, clicks and drags. A double-click counts as two clicks. A drag counts as one or two moves and zero clicks. |
 | `hiddenFlashes` | Each hidden loading flash as `{ start, end, color }` in seconds, with `color` set to `"white"` or `"black"`. Omitted when none were hidden. |
-| `zooms` | With automatic zoom enabled, each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
+| `zooms` | With automatic zoom or [narration focus](flow-api.md#narration-focus), each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
 | `captions` | Silent captions, when present, as `{ text, start, end }`. |
 | `lineCount`, `lines` | With voice enabled, the number and timing of [spoken lines](flow-api.md#spoken-lines-in-the-summary). |
 | `audio` | `true` when the file has an audio track. |
@@ -241,7 +242,7 @@ Await each helper and pass `signal` to operations that support cancellation. Tra
 
 ## Add audio
 
-Browser capture is silent. Traceframe can mix a [voice-over](flow-api.md#voice-over), [click sounds](recording-flows.md#cursor-and-click-effects) and one local audio file. Capture tab or microphone sound separately. See [browser audio on Linux](#record-browser-sound-on-linux-with-pipewire) for an example.
+Browser capture is silent. Traceframe can mix a [voice-over](flow-api.md#voice-over), [mouse and keyboard sounds](recording-flows.md#cursor-and-click-effects) and one local audio file. Capture tab or microphone sound separately. See [browser audio on Linux](#record-browser-sound-on-linux-with-pipewire) for an example.
 
 Pass `audio: { path: '.traceframe/sound.wav', offset: 0.5 }` to either recording API, or append `--audio .traceframe/sound.wav --audio-offset 0.5` to `record`.
 

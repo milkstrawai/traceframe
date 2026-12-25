@@ -74,6 +74,23 @@ test('compares the action completion with the mixed audio interval, even during 
   assert.match(warn.mock.calls[1].arguments[0], /A cue for narration line 4/)
 })
 
+test('focus measures the visible group before the action and follows the speech even without captions', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-focus-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { narration, say } = setup({ clips: { 'Compare.': clip(0, 0.2) } })
+  for (const focus of [[], [null], 'invalid']) {
+    await assert.rejects(say('Compare.', { focus }), { code: 'INVALID_FLOW' })
+  }
+  await assert.rejects(say('Compare.', { focus: { boundingBox: () => null } }), { code: 'FLOW_TARGET_MISSING' })
+  let offset = 0
+  const target = x => ({ boundingBox: async () => ({ x: x + offset, y: 60, width: 80, height: 30 }) })
+  await say('Compare.', { focus: [target(100), target(260)], during: () => { offset++ } })
+  const { focus, audio } = await narration.finish({ directory, trace: createTrace({ x: 0, y: 0 }), pictures: [{ at: 0 }, { at: 0.1 }], captions: false })
+  const [{ start, end }] = audio.spoken
+  assert.deepEqual(focus, [{ start, end, box: { x: 100, y: 60, width: 240, height: 30 } }])
+  assert.equal(audio.spoken[0].focus, undefined)
+})
+
 test('presses as the clicked word is said', async () => {
   const { narration, say, clicks, clock } = setup({ clips: { [LINE]: THEN_AT_1_35 }, elapsed: 5 })
   const calledAt = secondsSince(clock)
