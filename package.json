@@ -1,6 +1,6 @@
 {
   "name": "traceframe",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "description": "Your coding agent records narrated walkthroughs of your web app.",
   "keywords": [
     "playwright",
