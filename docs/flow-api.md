@@ -38,7 +38,7 @@ Options objects are optional. Use locators from the active page after `switchPag
 
 Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse.move()`, and `locator.dragTo()` bypass the pointer overlay, [click sounds](recording-flows.md#cursor-and-click-effects) and [automatic zoom](recording-flows.md#automatic-zoom). Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
 
-- Moving takes 0.5 seconds by default. `hover` and `click` skip the move when the pointer is already inside the target’s box.
+- Moving takes 0.5 seconds by default. Set `duration` to change it. On wide elements such as headings, cells and buttons, `hover`, `click` and word cues aim at the first visible label when the center would land in empty space. For rows with nested controls, target the specific button or link. The helpers skip the move when the pointer is already on the label or, for other targets, inside the target’s box.
 - `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
 - A covered click fails with `FLOW_TARGET_OBSCURED`. `hover` doesn’t check for covers. Wait for a dialog to close or [scroll the target clear](recording-flows.md#reveal-a-clipped-target).
 

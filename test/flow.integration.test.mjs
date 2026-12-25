@@ -117,6 +117,53 @@ test('zoom measures the row before a click removes it and maps a form label into
   })
 })
 
+test('a wide cell aims at the visible label, including when the pointer is already in whitespace', async () => {
+  await withPage(`<div style="text-align:right;width:680px"><i hidden>Hidden</i><span>Revenue</span></div>
+    <div style="width:680px"><button onclick="document.title='wrong'">Nested</button></div>`,
+  async ({ page, api, trace }) => {
+    const cell = page.locator('div').first()
+    const label = await page.locator('span').boundingBox()
+    await api.hover(cell, { duration: 0.02 })
+    await api.click(cell, { dwell: 0 })
+    assert.equal(trace.moves.length, 1)
+    assert.ok(Math.abs(trace.clicks[0].point.x - (label.x + label.width / 2)) < 1)
+    await api.click(page.locator('div').last(), { duration: 0.02, dwell: 0 })
+    assert.equal(await page.title(), '')
+  })
+})
+
+test('text aiming respects ellipses, clipping panels and nested controls', async () => {
+  await withPage(`<style>section { width:500px; height:40px; margin:40px }</style>
+    <section><span style="display:block;width:70px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis"><span>A very long account name</span></span></section>
+    <div style="width:360px;overflow:hidden"><section style="text-align:right">Revenue</section></div>
+    <section><label for="box">Subscribe</label></section><input id="box" type="checkbox">
+    <section><span role="switch" tabindex="0" onclick="document.title='wrong'">Toggle</span></section>
+    <section style="font:24px/1 sans-serif;white-space:pre-wrap;text-align:right">
+      <span style="position:absolute;left:60px;overflow:hidden;width:1px;height:1px">Hidden</span>  Revenue</section>`,
+  async ({ page, api, trace }) => {
+    const rows = page.locator('section')
+    for (const row of await rows.all()) await api.click(row, { duration: 0.01, dwell: 0 })
+    const label = await page.locator('span').first().boundingBox()
+    assert.ok(Math.abs(trace.clicks[0].point.x - (label.x + label.width / 2)) < 1)
+    assert.ok(trace.clicks.at(-1).point.x > 450)
+    assert.equal(await page.locator('#box').isChecked(), false)
+    assert.equal(await page.title(), '')
+  })
+})
+
+test('text aiming leaves charts, editable paragraphs and a center column alone', async () => {
+  await withPage(`<style>body { padding-top:40px } svg,section,p {display:block;width:640px;height:80px;margin:10px}</style>
+    <svg><text x="20" y="30">First</text><rect x="300" width="40" height="80"/></svg>
+    <section style="display:flex;justify-content:space-between;align-items:center"><span>Left</span><span>Middle</span><span>Right</span></section>
+    <div contenteditable><p>Hello world</p></div>
+    <section style="text-align:right"><span style="display:contents">Revenue</span></section>`, async ({ page, api, trace }) => {
+    for (const target of await page.locator('svg, section, p').all()) await api.hover(target, { duration: 0.01 })
+    assert.deepEqual(trace.moves.slice(0, 3).map(m => m.to.x), [338, 338, 338])
+    assert.ok(trace.moves[3].to.x > 600)
+    assert.ok(trace.moves[3].to.y < (await page.locator('section').last().boundingBox()).y + 20)
+  })
+})
+
 test('one spoken list points to three columns without clicking and can animate on the same words', async () => {
   const rate = 8000
   const narration = createNarration({ rate, speak: async () => noise(rate, 0.03, 0.18, 0.18, 0.15, 0.17, 0.24) })

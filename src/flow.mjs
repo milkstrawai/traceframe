@@ -16,6 +16,8 @@ export const DWELL_SECONDS = 0.25
 const PRESS_HOLD_MS = 100
 const MOVE_SAMPLE_MS = 1000 / 30
 const pendingTimedScrolls = new WeakMap()
+// A label or custom widget inside a row can have its own click action.
+const CONTROLS = 'a, button, input, textarea, select, label, summary, [tabindex], [role], [contenteditable], [onclick]'
 
 export async function loadFlow(path, viewport) {
   let module
@@ -108,17 +110,19 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     const seconds = durationSeconds(duration ?? MOVE_SECONDS, `${name} duration`)
     const target = await findTarget(locator, moveSignal, handles)
     const at = secondsSince(clock)
-    // A person does not chase a target that shifts under a pointer already on it.
-    if (pointInsideBox(pointer, target.box)) {
+    const text = name !== 'drag' && target.box.width >= 120
+    const aim = await aimPoint(target, text)
+    // Stay put on a label, but don't treat the empty part of a wide row as its text.
+    if (pointInsideBox(pointer, aim.label ?? target.box)) {
       trace.targets.push({ at, box: target.box, stationary: true })
       return pointer
     }
-    let point = await aimPoint(target)
+    let { point } = aim
     if (!insideViewport(point, viewport)) {
-      const aim = await reveal(target.element, locator, moveSignal, handles)
+      const revealed = await reveal(target.element, locator, moveSignal, handles, text)
       trace.transitions.push({ start: at, end: secondsSince(clock) })
-      if (!aim.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
-      point = aim.point
+      if (!revealed.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+      point = revealed.point
     }
     // A word cue can leave less than a full move after locating or revealing the target.
     const travel = arriveAt === undefined ? seconds : Math.min(seconds, Math.max(MOVE_SAMPLE_MS / 1000, arriveAt - secondsSince(clock)))
@@ -147,7 +151,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
 
   async function dropTarget(to, handles) {
     const target = await findTarget(to, signal, handles)
-    const point = await aimPoint(target)
+    const { point } = await aimPoint(target, false)
     if (!insideViewport(point, viewport)) {
       throw new TraceframeError('The drop target’s center is outside the viewport. Bring it into view with the source or pass a visible { x, y } point.', { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
     }
@@ -401,20 +405,63 @@ function pointInsideBox(point, box) {
 }
 
 // Aim at the middle of the first line box, as Playwright does, so a link that wraps onto two lines is not missed.
-async function aimPoint({ element, box }) {
-  const offset = await element.evaluate((target) => {
+async function aimPoint({ element, box }, text) {
+  const offset = await element.evaluate((target, controls) => {
     const bounds = target.getBoundingClientRect()
     const first = target.getClientRects()[0] ?? bounds
+    const x = first.left + first.width / 2, y = first.top + first.height / 2
+    // A heading or cell can span the whole page. Use the ink of its first visible
+    // label when the usual aim lands in whitespace. Keep complex controls centered.
+    let label
+    if (controls && target instanceof HTMLElement && !target.isContentEditable &&
+      !target.matches('input, textarea, select, [role="slider"]') && !target.querySelector(controls)) {
+      const root = target.getRootNode()
+      const center = root.elementFromPoint(x, y)
+      const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT)
+      const range = document.createRange()
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        let parent = node.parentElement
+        if (!node.data.trim() || parent.closest('[aria-hidden="true"], svg')) continue
+        while (parent !== target && getComputedStyle(parent).display === 'contents') parent = parent.parentElement
+        if (!parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue
+        range.setStart(node, node.data.search(/\S/))
+        range.setEnd(node, node.data.trimEnd().length)
+        const rect = range.getClientRects()[0]
+        if (!rect) continue
+        // A text range includes the part hidden by an ellipsis. Check that the
+        // visible part can actually receive the pointer before leaving the center.
+        const boxes = [bounds, rect]
+        for (let el = parent; el !== target; el = el.parentElement) {
+          if (el === parent || getComputedStyle(el).overflow !== 'visible') boxes.push(el.getBoundingClientRect())
+        }
+        const left = Math.max(...boxes.map(b => b.left)), right = Math.min(...boxes.map(b => b.right))
+        const top = Math.max(...boxes.map(b => b.top)), bottom = Math.min(...boxes.map(b => b.bottom))
+        if (right - left < 2 || bottom - top < 2) continue
+        const hit = root.elementFromPoint((left + right) / 2, (top + bottom) / 2)
+        if (!parent.contains(hit)) continue
+        // Keep an existing hit on a different column, chart or list item.
+        if (center?.contains(node) && (x < left - 12 || x > right + 12 || y < top - 12 || y > bottom + 12)) {
+          label = { x: (left - bounds.x) / bounds.width, y: (top - bounds.y) / bounds.height,
+            width: (right - left) / bounds.width, height: (bottom - top) / bounds.height }
+        }
+        break
+      }
+    }
     // As fractions of the element's size, because a scaled iframe makes the page box a different size than the element's own.
-    return { x: (first.left + first.width / 2 - bounds.left) / bounds.width, y: (first.top + first.height / 2 - bounds.top) / bounds.height }
-  })
-  return { x: box.x + offset.x * box.width, y: box.y + offset.y * box.height }
+    return { x: (x - bounds.left) / bounds.width, y: (y - bounds.top) / bounds.height, label }
+  }, text && CONTROLS)
+  if (offset.label) {
+    const label = { x: box.x + offset.label.x * box.width, y: box.y + offset.label.y * box.height,
+      width: box.width * offset.label.width, height: box.height * offset.label.height }
+    return { label, point: { x: label.x + label.width / 2, y: label.y + label.height / 2 } }
+  }
+  return { point: { x: box.x + offset.x * box.width, y: box.y + offset.y * box.height } }
 }
 
-async function reveal(element, locator, signal, handles) {
+async function reveal(element, locator, signal, handles, text) {
   // Content loading above a pointer target can push its aim point out of view again.
-  const first = await scrollAndObserve(element, locator, signal, handles, 'center')
-  return first.visible ? first : scrollAndObserve(first.element, locator, signal, handles, 'center')
+  const first = await scrollAndObserve(element, locator, signal, handles, 'center', text)
+  return first.visible ? first : scrollAndObserve(first.element, locator, signal, handles, 'center', text)
 }
 
 // `measure` starts a scroll measurement and returns the function that ends it with the target's travel in CSS pixels.
@@ -462,9 +509,9 @@ async function alignScrollTarget(locator, signal, handles, block, duration, meas
   throw new TraceframeError(`${locator} kept changing while it was scrolled into view.`, { code: 'FLOW_TARGET_MOVED' })
 }
 
-async function scrollAndObserve(element, locator, signal, handles, block) {
+async function scrollAndObserve(element, locator, signal, handles, block, text) {
   const target = await scrollIntoView(element, locator, signal, handles, block)
-  const point = await aimPoint(target)
+  const { point } = await aimPoint(target, text)
   const visibility = await target.element.evaluate((node, offset) => new Promise((resolve) => {
     new IntersectionObserver(([entry], observer) => {
       observer.disconnect()
