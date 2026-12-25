@@ -37,7 +37,7 @@ const OPTIONS = {
   'keep-loading-flashes': { key: 'keepLoadingFlashes', type: Boolean, help: 'Keep brief white or black screens during navigation' },
   'adaptive-cursor': { key: 'adaptiveCursor', type: Boolean, help: 'Enlarge the pointer in wide shots and ease back during zooms' },
   'hide-idle-cursor': { key: 'hideIdleCursor', type: Boolean, help: 'Fade the pointer out during long pauses' },
-  'click-sound': { key: 'clickSound', type: Boolean, help: 'Add press and release sounds to clicks and drags' },
+  'click-sound': { key: 'clickSound', type: Boolean, help: 'Add sounds to click(), drag() and press()' },
   'click-volume': { key: 'clickVolume', type: Number, value: '<0–2>', help: 'Volume multiplier for --click-sound (default: 1)' },
   'capture-diagnostics': { key: 'captureDiagnostics', type: Boolean, help: 'Include frame delivery cadence and gaps in the JSON summary' },
   'post-roll': { key: 'postRoll', type: Number, value: '<seconds>', help: `Tail after the flow (default: ${DEFAULTS.postRoll})` },

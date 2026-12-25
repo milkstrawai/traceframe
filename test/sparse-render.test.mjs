@@ -173,7 +173,7 @@ test('an empty or sub-frame take contains at least one output frame', async () =
       const move = { at: 0, duration: 1 / fps, from: pointer, to: { x: 4, y: 4 } }
       for (const [end, moves] of [[-0.000359, []], [0, []], [0.0005, []], [0.0005, [move]]]) {
         const output = join(directory, 'output.mp4')
-        const duration = await renderVideo({ rawPath, directory, ffmpeg, signal: AbortSignal.timeout(10_000),
+        const { duration } = await renderVideo({ rawPath, directory, ffmpeg, signal: AbortSignal.timeout(10_000),
           trace: { initialPointer: pointer, clicks: [], moves, end },
           config: { video: { width: 8, height: 8, fps }, scale: 1, postRoll: 0, output },
         })
@@ -223,7 +223,7 @@ async function checkRenderMemory(t, { end, moves, clicks, burstStarts }) {
         if (peak > 512) controller.abort()
       }
     }, 25)
-    const duration = await renderVideo({ rawPath, directory, ffmpeg, signal: AbortSignal.any([t.signal, controller.signal]),
+    const { duration } = await renderVideo({ rawPath, directory, ffmpeg, signal: AbortSignal.any([t.signal, controller.signal]),
       trace: { initialPointer, moves, clicks, end },
       config: { video, scale: 1, postRoll: 0, output: join(directory, 'output.mp4') },
     })

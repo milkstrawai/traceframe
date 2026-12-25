@@ -55,7 +55,7 @@ Options:
   --keep-loading-flashes       Keep brief white or black screens during navigation
   --adaptive-cursor            Enlarge the pointer in wide shots and ease back during zooms
   --hide-idle-cursor           Fade the pointer out during long pauses
-  --click-sound                Add press and release sounds to clicks and drags
+  --click-sound                Add sounds to click(), drag() and press()
   --click-volume <0–2>         Volume multiplier for --click-sound (default: 1)
   --capture-diagnostics        Include frame delivery cadence and gaps in the JSON summary
   --post-roll <seconds>        Tail after the flow (default: 0.3)

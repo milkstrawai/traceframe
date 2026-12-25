@@ -113,7 +113,7 @@ For a walkthrough people will watch in a small player, try adding `--adaptive-cu
 
 - **Adaptive cursor** makes the arrow 40% larger in a wide shot. As the camera moves in, it gradually removes the extra enlargement. At 1.4× zoom and above, you see the usual zoomed cursor. The tip stays on the same point.
 - **Hide idle cursor** fades the arrow out after two seconds of inactivity. If you point at something during or just before a spoken line, the two seconds start when the line ends. The arrow stays visible while waiting to press and skips short gaps. It returns for the next move, click or automatic click zoom. Narration focus alone leaves it hidden. The page can still show a tooltip or hover style.
-- **Click sound** adds a tap on press and a softer sound on release, including for word-timed clicks. On a [drag](flow-api.md#dragging), the second sound plays when the item drops. Try `--click-volume 0.5` to lower both sounds. Traceframe limits peaks when mixing with narration or external audio. A take without clicks or drags gets no extra audio track.
+- **Click sound** adds a tap on mouse-down and a softer sound on release, including for word-timed clicks. On a [drag](flow-api.md#dragging), the second sound plays when the item drops. Each [`press()`](flow-api.md#keyboard-shortcuts) plays one quiet keystroke. Ordinary typing stays silent. Try `--click-volume 0.5` to lower all these sounds. Traceframe limits peaks when mixing with narration or external audio. A take without these actions gets no extra audio track.
 
 In `record()`, `recordPage()` or a scene manifest’s `defaults` or `record` settings, use the [JavaScript options](cli-and-api.md#record-options).
 

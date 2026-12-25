@@ -80,7 +80,7 @@ for (const [offset, end, clicks, fps] of [[0, 1.4, false, 30], [0.375, 1.4, true
   test(`audio offset ${offset}s aligns both channels and preserves a ${end}s video at ${fps} FPS`, { timeout: 30_000 }, async () => {
     await withMedia(async ({ directory, path, rawPath, late }) => {
       const output = join(directory, 'result.mp4')
-      const duration = await renderVideo({
+      const { duration } = await renderVideo({
         rawPath,
         directory,
         trace: { initialPointer: { x: 10, y: 20 }, moves: [], clicks: clicks ? [{ at: 0.1, point: { x: 100, y: 100 } }] : [], end },
@@ -384,7 +384,11 @@ test('click sound alone adds an AAC track only for helper presses', async () => 
       await page.setContent('<button>Save</button>')
       const target = page.getByRole('button')
       const options = { page, output: join(directory, 'out.mp4'), clickSound: true, postRoll: 0.1 }
-      const quiet = await recordPage({ ...options, flow: async ({ hover }) => hover(target) })
+      const quiet = await recordPage({ ...options, flow: async ({ hover }) => {
+        await hover(target)
+        await page.keyboard.type('demo')
+        await page.keyboard.press('Escape')
+      } })
       assert.equal(quiet.audio, undefined)
       const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv', quiet.output])
       assert.equal(stdout, '')
@@ -392,9 +396,50 @@ test('click sound alone adds an AAC track only for helper presses', async () => 
       assert.equal(take.audio, true)
       const { samples } = await inspect(take.output)
       assert.ok(rms(samples, 0, 0, take.duration) > 0.001)
+
+      const keys = await recordPage({ ...options, runDirectory: directory, postRoll: 0, flow: async ({ press, wait }) => {
+        await wait(0.2)
+        await press('Control+k')
+        await wait(0.4)
+        await press('Escape')
+      } })
+      assert.equal(keys.audio, true)
+      assert.equal(keys.clickCount, 0)
+      // The final key sound extends the take. Keep its badge visible too.
+      const last = await runCommand('ffmpeg', ['-v', 'error', '-ss', String(keys.duration - 0.08), '-i', keys.output,
+        '-vf', 'crop=320:100:0:140', '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+      assert.ok(last.stdout.filter(pixel => pixel < 100).length > 900)
+      const track = await readFile(join(directory, 'clicks.pcm'))
+      const { samples: keyboard } = await inspect(keys.output)
+      for (const name of ['shortcut', 'key']) {
+        const clip = await readFile(new URL(`../src/assets/${name}.pcm`, import.meta.url))
+        const offset = track.indexOf(clip)
+        assert.ok(offset >= 0, `missing ${name}`)
+        const at = offset / 2 / 48000 + 0.018
+        assert.ok(rms(keyboard, 0, at - 0.1, at - 0.03) < 0.001)
+        assert.ok(rms(keyboard, 0, at - 0.02, at + 0.05) > 0.005, 'key contact')
+        assert.ok(rms(keyboard, 0, at + 0.05, at + 0.12) > 0.002, 'key return')
+      }
     } finally {
       await browser.close()
     }
+  })
+})
+
+test('a Shift-click plays only mouse sounds and its release can overlap a key', async () => {
+  await withMedia(async ({ directory, rawPath }) => {
+    const point = { x: 50, y: 50 }
+    const trace = { initialPointer: point, moves: [], drags: [], end: 0.6,
+      clicks: [{ at: 0.1, releasedAt: 0.2, point }],
+      badges: [{ at: 0.1, keys: ['Shift', 'Click'] }, { at: 0.218, keys: ['Esc'], keyboard: true }] }
+    await renderVideo({ rawPath, directory, trace, ffmpeg: await probeFfmpeg({ audio: true }),
+      config: { video: { ...viewport, fps: 30 }, scale: 1, postRoll: 0, clickVolume: 1, output: join(directory, 'mixed.mp4') } })
+    const track = await readFile(join(directory, 'clicks.pcm'))
+    const [click, release, key] = await Promise.all(['click', 'release', 'key'].map(name => readFile(new URL(`../src/assets/${name}.pcm`, import.meta.url))))
+    assert.equal(track.indexOf(click), 0.1 * 48000 * 2)
+    // The keyboard recording starts 18 ms before contact, exactly at mouse-up.
+    const mixed = track.subarray(0.2 * 48000 * 2)
+    for (let i = 0; i < release.length; i += 2) assert.equal(mixed.readInt16LE(i), release.readInt16LE(i) + key.readInt16LE(i))
   })
 })
 

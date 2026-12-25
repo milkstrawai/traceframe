@@ -94,7 +94,7 @@ async function recordFlow({ config, flow, signal, page }) {
       focus: narrated.focus, autoZoom: config.autoZoom,
     }) : []
     if (zooms.length && !ffmpeg.perspective) throw new TraceframeError('Narration focus needs the FFmpeg perspective filter.', { code: 'FFMPEG_UNSUPPORTED' })
-    const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions, zooms, hiddenFlashes })
+    const { duration, hasAudio } = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions, zooms, hiddenFlashes })
     const lines = narrated.audio?.spoken ?? []
     const advice = graphicsAdvice(capture.graphics, Boolean(page))
     if (capture.choppyScrolls) warnChoppy(capture.choppyScrolls, { fps: config.video.fps, scale: config.scale }, capture.graphics)
@@ -120,7 +120,7 @@ async function recordFlow({ config, flow, signal, page }) {
       graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
       ...(capture.choppyScrolls && { choppyScrolls: capture.choppyScrolls }),
       runDirectory: config.runDirectory,
-      ...(audio || narrated.audio || (config.clickVolume && (trace.clicks.length || trace.drags.length)) ? { audio: true } : {}),
+      ...(hasAudio && { audio: true }),
       ...(capture.captureStats ? { captureStats: capture.captureStats } : {}),
     }
   } catch (error) {

@@ -64,7 +64,7 @@ The keys appear for up to 1.4 seconds or until the next command. Repeating the s
 
 Use `Control`, `Meta`, `Shift`, `Alt` or `ControlOrMeta` (Command on macOS, Control elsewhere) in shortcuts and click modifiers. Combine them with a letter, digit, punctuation mark or command key, as in `Control+Shift+P` or `Control++`. Shift determines the case of a letter. Command keys also work alone, including `Enter`, `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, the arrow keys, `Home`, `End`, `PageUp`, `PageDown` and `F1` through `F12`.
 
-Use Playwright for ordinary [typing](recording-flows.md#type-and-upload-files). Direct Playwright calls add no labels. Anything typed into visible fields still appears in the recording.
+With [`--click-sound`](recording-flows.md#cursor-and-click-effects), each `press()` plays one soft keystroke, even for a combination like `Control+Shift+P`. Use Playwright for ordinary [typing](recording-flows.md#type-and-upload-files). Direct Playwright calls add no labels or sounds. Anything typed into visible fields still appears in the recording.
 
 ### Dragging
 
