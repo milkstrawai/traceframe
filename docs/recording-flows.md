@@ -113,7 +113,7 @@ For a walkthrough people will watch in a small player, try adding `--adaptive-cu
 
 - **Adaptive cursor** makes the arrow 40% larger in a wide shot. As the camera moves in, it gradually removes the extra enlargement. At 1.4× zoom and above, you see the usual zoomed cursor. The tip stays on the same point.
 - **Hide idle cursor** fades the arrow out after two seconds of inactivity. If you point at something during or just before a spoken line, the two seconds start when the line ends. The arrow stays visible while waiting to press and skips short gaps. It returns for the next move, click or automatic click zoom. Narration focus alone leaves it hidden. The page can still show a tooltip or hover style.
-- **Click sound** adds a tap on mouse-down and a softer sound on release, including for word-timed clicks. On a [drag](flow-api.md#dragging), the second sound plays when the item drops. Each [`press()`](flow-api.md#keyboard-shortcuts) plays one quiet keystroke. Ordinary typing stays silent. Try `--click-volume 0.5` to lower all these sounds. Traceframe limits peaks when mixing with narration or external audio. A take without these actions gets no extra audio track.
+- **Click sound** adds a tap on mouse-down and a softer sound on release, including for word-timed clicks. On a [drag](flow-api.md#dragging), the second sound plays when the item drops. Each [`press()`](flow-api.md#keyboard-shortcuts) plays one quiet keystroke. [`type()`](flow-api.md#typing) adds lighter taps as characters appear. Try `--click-volume 0.5` to lower all these sounds. Traceframe limits peaks when mixing with narration or external audio. A take without these actions gets no extra audio track.
 
 In `record()`, `recordPage()` or a scene manifest’s `defaults` or `record` settings, use the [JavaScript options](cli-and-api.md#record-options).
 
@@ -308,12 +308,12 @@ Playwright storage state excludes `sessionStorage`. Restore or clear it separate
 
 ### Type and upload files
 
-Use `click()` to show the pointer focusing a field. Playwright’s typing delay is in milliseconds.
+Use `click()` to show the pointer focusing a field, then `type()` to enter text one character at a time. Add `--click-sound` to hear the click and the typing. For an instant, silent fill, use Playwright’s `message.fill(text)`.
 
 ```js
 const message = page.getByRole('textbox', { name: 'Message' })
 await click(message)
-await message.pressSequentially('When does the workshop start?', { delay: 45 })
+await type(message, 'When does the workshop start?', { delay: 45 })
 ```
 
 For an upload, hover over the visible label, then set the file on the input. This example uses the demo page and an in-memory file. Only the page’s feedback appears in the recording.

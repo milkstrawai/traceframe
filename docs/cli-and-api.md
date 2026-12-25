@@ -47,7 +47,7 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--keep-loading-flashes` | `keepLoadingFlashes` | Show [brief blank screens during navigation](recording-flows.md#loading-flashes) as captured. Off by default. |
 | `--adaptive-cursor` | `adaptiveCursor` | [Enlarge the pointer](recording-flows.md#cursor-and-click-effects) by up to 40% in wide shots. Off by default. |
 | `--hide-idle-cursor` | `hideIdleCursor` | Fade the pointer out during long pauses. Off by default. |
-| `--click-sound` | `clickSound` | Add sounds to [clicks and drags](flow-api.md#pointer) and [keyboard commands](flow-api.md#keyboard-shortcuts). Off by default. |
+| `--click-sound` | `clickSound` | Add sounds to [clicks and drags](flow-api.md#pointer), [keyboard commands](flow-api.md#keyboard-shortcuts) and [typing](flow-api.md#typing). Off by default. |
 | `--click-volume <0–2>` | `clickVolume` | Gain for mouse and keyboard sounds. Defaults to 1. Use 0.5 for half the amplitude or 0 to mute. |
 | `--capture-diagnostics` | `captureDiagnostics` | Include [`captureStats`](performance.md#capture-diagnostics) in the summary. |
 | `--progress` | `onProgress` | [Progress events](#progress) on stderr or a synchronous callback. |

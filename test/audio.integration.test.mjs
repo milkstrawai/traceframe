@@ -426,12 +426,48 @@ test('click sound alone adds an AAC track only for helper presses', async () => 
   })
 })
 
-test('a Shift-click plays only mouse sounds and its release can overlap a key', async () => {
+test('typing alone plays varied taps through the last character, while passwords stay silent', async () => {
+  await withMedia(async ({ directory }) => {
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage({ viewport })
+      await page.setContent(`<input type="password"><textarea
+        oninput="if (this.value.endsWith('!')) document.body.style.background = 'black'"></textarea>`)
+      const options = { page, output: join(directory, 'out.mp4'), clickSound: true, postRoll: 0 }
+      const quiet = await recordPage({ ...options, flow: ({ type }) => type(page.locator('input'), 'demo') })
+      assert.equal(quiet.audio, undefined)
+
+      const take = await recordPage({ ...options, runDirectory: directory, flow: async ({ type, wait }) => {
+        await wait(0.15)
+        await type(page.locator('textarea'), 'hello!', { delay: 120 })
+      } })
+      assert.equal(take.audio, true)
+      assert.equal(take.clickCount, 0)
+      assert.ok(!JSON.stringify(take).includes('hello!'))
+      const { stdout: frames } = await runCommand('ffmpeg', ['-v', 'error', '-i', take.output,
+        '-vf', 'crop=16:16:280:200,scale=2:2', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })
+      assert.ok(frames[0] > 200 && frames.at(-1) < 40, 'the final character must appear even without post-roll')
+      const track = await readFile(join(directory, 'clicks.pcm'))
+      const { samples } = await inspect(take.output)
+      for (let i = 1; i <= 6; i++) {
+        const clip = await readFile(new URL(`../src/assets/type-${i}.pcm`, import.meta.url))
+        const offset = track.indexOf(clip)
+        assert.ok(offset >= 0, `missing typing sound ${i}`)
+        const start = offset / 2 / 48000
+        assert.ok(rms(samples, 0, start, start + 0.05) > 0.001)
+      }
+    } finally {
+      await browser.close()
+    }
+  })
+})
+
+test('a Shift-click can overlap a command and typing stays on the same clock', async () => {
   await withMedia(async ({ directory, rawPath }) => {
     const point = { x: 50, y: 50 }
     const trace = { initialPointer: point, moves: [], drags: [], end: 0.6,
       clicks: [{ at: 0.1, releasedAt: 0.2, point }],
-      badges: [{ at: 0.1, keys: ['Shift', 'Click'] }, { at: 0.218, keys: ['Esc'], keyboard: true }] }
+      badges: [{ at: 0.1, keys: ['Shift', 'Click'] }, { at: 0.218, keys: ['Esc'], keyboard: true }], typing: [0.46] }
     await renderVideo({ rawPath, directory, trace, ffmpeg: await probeFfmpeg({ audio: true }),
       config: { video: { ...viewport, fps: 30 }, scale: 1, postRoll: 0, clickVolume: 1, output: join(directory, 'mixed.mp4') } })
     const track = await readFile(join(directory, 'clicks.pcm'))
@@ -440,6 +476,8 @@ test('a Shift-click plays only mouse sounds and its release can overlap a key', 
     // The keyboard recording starts 18 ms before contact, exactly at mouse-up.
     const mixed = track.subarray(0.2 * 48000 * 2)
     for (let i = 0; i < release.length; i += 2) assert.equal(mixed.readInt16LE(i), release.readInt16LE(i) + key.readInt16LE(i))
+    const tap = await readFile(new URL('../src/assets/type-1.pcm', import.meta.url))
+    assert.equal(track.indexOf(tap), Math.round((trace.typing[0] - 0.012) * 48000) * 2)
   })
 })
 

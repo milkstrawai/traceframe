@@ -25,6 +25,7 @@ The default function receives a Playwright `page`, an `AbortSignal` named `signa
 | `hover(locator, { duration })` | Move to an element. |
 | `click(locator, options)` | Move, pause, and [click](#pointer), including right-clicks and double-clicks. |
 | `press(shortcut)` | Send a [keyboard shortcut](#keyboard-shortcuts) and show its keys. |
+| `type(locator, text, { delay })` | [Type into a field](#typing) with optional key sounds. |
 | `drag(source, destination, { duration, dwell })` | [Drag an element](#dragging) to another element or a viewport point. |
 | `scroll(locator, { block, duration })` | Bring an element into view without moving the pointer. |
 | `switchPage(page)` | Continue in another tab or [popup](recording-flows.md#recording-a-popup) in the same context. Returns the active page. |
@@ -37,7 +38,7 @@ Options objects are optional. Use locators from the active page after `switchPag
 
 ### Pointer
 
-Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse.move()`, and `locator.dragTo()` bypass the pointer overlay, [click sounds](recording-flows.md#cursor-and-click-effects) and [automatic zoom](recording-flows.md#automatic-zoom). Use Playwright for [typing and uploads](recording-flows.md#type-and-upload-files). The resulting page changes appear in the video.
+Use Traceframe’s pointer helpers for visible movement and click pulses. Direct Playwright calls such as `locator.click()`, `page.mouse.move()`, and `locator.dragTo()` bypass the pointer overlay, [click sounds](recording-flows.md#cursor-and-click-effects) and [automatic zoom](recording-flows.md#automatic-zoom). The resulting page changes appear in the video.
 
 - Moving takes 0.5 seconds by default. Set `duration` to change it. On wide elements such as headings, cells and buttons, `hover`, `click` and word cues aim at the first visible label when the center would land in empty space. For rows with nested controls, target the specific button or link. The helpers skip the move when the pointer is already on the label or, for other targets, inside the target’s box.
 - `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
@@ -64,7 +65,17 @@ The keys appear for up to 1.4 seconds or until the next command. Repeating the s
 
 Use `Control`, `Meta`, `Shift`, `Alt` or `ControlOrMeta` (Command on macOS, Control elsewhere) in shortcuts and click modifiers. Combine them with a letter, digit, punctuation mark or command key, as in `Control+Shift+P` or `Control++`. Shift determines the case of a letter. Command keys also work alone, including `Enter`, `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, the arrow keys, `Home`, `End`, `PageUp`, `PageDown` and `F1` through `F12`.
 
-With [`--click-sound`](recording-flows.md#cursor-and-click-effects), each `press()` plays one soft keystroke, even for a combination like `Control+Shift+P`. Use Playwright for ordinary [typing](recording-flows.md#type-and-upload-files). Direct Playwright calls add no labels or sounds. Anything typed into visible fields still appears in the recording.
+With [`--click-sound`](recording-flows.md#cursor-and-click-effects), each `press()` plays one soft keystroke, even for a combination like `Control+Shift+P`.
+
+### Typing
+
+`await type(search, 'monthly growth')` waits for a visible, editable field, focuses it and types at the caret. It waits 80 ms between characters by default. Set `delay` in milliseconds, up to 30,000. If the field loses focus before the next character, `type()` fails with `FLOW_TARGET_MOVED`.
+
+With `--click-sound`, typing plays lighter taps, at most once every 40 ms. Taps follow scripted keystrokes, so a key can still sound if the app filters it out. Traceframe skips the tap if the field loses focus or the page navigates away. It keeps only tap times for audio and adds no key labels or typed text to the summary. Text visible on the page still appears in the video.
+
+Target the editable field itself. Traceframe checks the target for `type="password"` and the `current-password` and `new-password` autocomplete tokens. These fields, `delay: 0` and direct Playwright calls stay silent. For custom controls that mask text or hide the real field inside a component, use Playwright’s `fill()` or `pressSequentially()`. The latter also works for terminals with a hidden input.
+
+See [Type and upload files](recording-flows.md#type-and-upload-files) for examples of focusing a field with `click()`, typing and uploading a file.
 
 ### Dragging
 
