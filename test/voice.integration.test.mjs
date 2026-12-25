@@ -1,9 +1,11 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
 
 import { record, recordPage } from '../src/index.mjs'
@@ -139,4 +141,16 @@ test('refuses audio at the narration\'s path before writing the narration over i
   await writeFile(path, 'the caller\'s recording')
   await assert.rejects(narratedTake('reserved', true, { audio: async () => ({ path }) }), { code: 'INVALID_CONFIG', message: /reserved recording file/ })
   assert.equal(await readFile(path, 'utf8'), 'the caller\'s recording')
+})
+
+test('the voice starts when Traceframe itself already runs at a low priority', { skip: process.platform === 'win32' }, async () => {
+  const voice = spawn('nice', ['-n', '15', process.execPath, fileURLToPath(new URL('../src/voice-process.mjs', import.meta.url))], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
+  const exited = once(voice, 'exit')
+  try {
+    const [message] = await Promise.race([once(voice, 'message'), exited])
+    assert.ok(message?.wsEndpoint, message?.error ?? 'the voice process stopped')
+  } finally {
+    if (voice.connected) voice.disconnect()
+    await exited
+  }
 })
