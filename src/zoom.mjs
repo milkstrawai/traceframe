@@ -6,15 +6,69 @@ import { CELL, changedBounds } from './page-changes.mjs'
 // In seconds. Most of the approach happens before the press. Let the last
 // few percent settle while the result appears, then pause before pulling back.
 const LEAD = 0.75, ENTER = 1.25, HOLD = 1, EXIT = 1, REST = 0.6
+const MIN_FOCUS = ENTER + 0.35
 
 // Fractions of the viewport. Keep some context, and skip a zoom below 1.25×.
 const MIN_CROP = 1 / 1.8, MAX_CROP = 1 / 1.25, MARGIN = 0.08
 
 // The trace and caption boxes use CSS pixels. Each shot gives its approach,
 // hold and return in seconds, with x, y and crop size as viewport fractions.
-export async function planZooms({ trace, viewport, captions, changes, postRoll, fps = 60 }) {
-  const candidates = []
+export async function planZooms({ trace, viewport, captions, changes, postRoll, fps = 60, focus = [], autoZoom = true }) {
   const duration = trace.end + postRoll
+  // Give a comparison one steady frame, even across consecutive lines. If all
+  // subjects don't fit together, keep the overview for the whole explanation.
+  const groups = []
+  for (const { start, end, box } of focus) {
+    const last = groups.at(-1)
+    const interrupted = last && trace.transitions.some(t => t.start < start && t.end > last.start)
+    if (last && !interrupted && start < last.end + EXIT + REST) {
+      last.end = Math.max(last.end, end)
+      last.subjects.push(box)
+    } else groups.push({ start, end, subjects: [box] })
+  }
+  const zooms = []
+  const presses = trace.clicks.concat(trace.badges.filter(b => b.keyboard)).sort((a, b) => a.at - b.at)
+  const starts = trace.moves.concat(presses).map(a => a.dwellAt ?? a.at).sort((a, b) => a - b)
+  for (const [i, group] of groups.entries()) {
+    const { start, subjects } = group
+    // When the next action follows a line immediately, start easing out
+    // during its last words. Never rush the return or cross a transition.
+    const next = (groups[i + 1]?.start ?? Infinity) - REST
+    const nextAction = starts.find(at => at >= group.end)
+    const transition = Math.min(...trace.transitions.filter(t => t.end > start).map(t => t.start))
+    const boundary = Math.min(next, nextAction ?? Infinity, transition)
+    if (start + ENTER > duration || transition < group.end || boundary < start + MIN_FOCUS + EXIT) continue
+    const end = Math.min(Math.max(start + MIN_FOCUS, group.end) + EXIT, boundary)
+    const shot = { start, end }
+    if (subjects.some(b => b.x < 0 || b.y < 0 || b.x + b.width > viewport.width || b.y + b.height > viewport.height)) continue
+    const labels = captions.filter(c => overlapsZoom(shot, c))
+    const moves = trace.moves.filter(m => m.at + m.duration > start && m.at < end)
+    subjects.push(...moves.map(m => m.to), ...labels.filter(l => l.start < group.end).map(l => l.avoid))
+    // A click or shortcut can open a panel far from the subject.
+    const actions = presses.filter(a => a.at >= start && a.at < end)
+    if (actions.length) {
+      const results = await changes(actions.map(({ at }, i) => ({ start: at, end: actions[i + 1]?.at ?? end })))
+      actions.forEach((a, i) => subjects.push(a.point, changedBounds(results[i]?.during)))
+    }
+    const crop = frameSubjects(subjects.filter(Boolean), viewport, labels)
+    if (!crop) continue
+    const leave = end > duration ? end : end - EXIT
+    const zoom = { ...crop, start, settle: start + ENTER, leave, end: leave + EXIT, focus: true }
+    // A cursor parked elsewhere can enter the shot for the first word cue.
+    // From that cue on, check the entire path, including the return to wide.
+    const checkFrom = moves.length ? moves[0].at + moves[0].duration : start
+    if (keepsPointerVisible(zoom, moves, viewport, labels, fps, checkFrom)) zooms.push(zoom)
+  }
+  if (!autoZoom) return zooms
+  // Reserve a comparison even when it needs the full screen. Only actual
+  // camera moves need extra time to settle between shots.
+  const rest = zooms.map(z => ({ start: z.start - REST, end: z.end + REST }))
+  const clicks = await clickZooms({ trace, viewport, captions, changes, duration, fps, transitions: trace.transitions.concat(groups, rest) })
+  return zooms.concat(clicks).sort((a, b) => a.start - b.start)
+}
+
+async function clickZooms({ trace, viewport, captions, changes, duration, fps, transitions }) {
+  const candidates = []
   for (const [i, { at }] of trace.clicks.entries()) {
     const previous = candidates.at(-1)
     const prior = trace.clicks[i - 1]
@@ -22,11 +76,11 @@ export async function planZooms({ trace, viewport, captions, changes, postRoll, 
     if (start < 0) continue
     // A press too close to a scroll or page switch stays wide. It
     // should only cancel an earlier shot if that shot includes the press.
-    if (trace.transitions.some(t => overlapsZoom({ start, end }, t))) {
+    if (transitions.some(t => overlapsZoom({ start, end }, t))) {
       if (previous && at < previous.end) candidates.pop()
       continue
     }
-    const separated = previous && trace.transitions.some(t => t.start >= previous.end && t.start < start)
+    const separated = previous && transitions.some(t => t.start >= previous.end && t.start < start)
     if (previous && !separated && start < previous.end + REST) previous.end = end
     else if (!prior || start >= prior.at + 0.5) candidates.push({ start, end })
   }
@@ -159,11 +213,11 @@ function follow(actions, cues, viewport, labels, duration) {
 // The camera can leave a stationary pointer behind before a short move,
 // or a fast pointer can outrun a pan. Check the same frames and curves
 // as the renderer, including the holds between moves.
-function keepsPointerVisible(zoom, moves, viewport, labels, fps) {
+function keepsPointerVisible(zoom, moves, viewport, labels, fps, checkFrom = zoom.start) {
   if (!moves.length) return true
   const wide = { x: 0, y: 0, fraction: 1, start: zoom.leave, settle: zoom.end }
   const stops = [zoom, ...(zoom.pans ?? []), wide]
-  let from = wide, frame = Math.round(zoom.start * fps) + 1
+  let from = wide, frame = Math.max(Math.round(zoom.start * fps) + 1, Math.ceil(checkFrom * fps))
   for (const to of stops) {
     const start = Math.round(to.start * fps), end = Math.round(to.settle * fps)
     const pan = to !== zoom && to !== wide

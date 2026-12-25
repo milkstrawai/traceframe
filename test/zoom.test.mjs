@@ -5,14 +5,78 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { probeFfmpeg, runCommand } from '../src/ffmpeg.mjs'
+import { cursorFades } from '../src/cursor.mjs'
 import { createTrace, LIMITS } from '../src/flow.mjs'
 import { planZooms, zoomFilter } from '../src/zoom.mjs'
 
 const viewport = { width: 1000, height: 600 }
 const click = (at, x = 500, y = 300) => ({ at, point: { x, y } })
-function plan(clicks, { captions = [], changes = async () => [], ...trace } = {}) {
-  return planZooms({ trace: { ...createTrace({ x: 0, y: 0 }), end: 10, clicks, ...trace }, viewport, captions, changes, postRoll: 0 })
+function plan(clicks, { captions = [], changes = async () => [], focus, autoZoom, ...trace } = {}) {
+  return planZooms({ trace: { ...createTrace({ x: 0, y: 0 }), end: 10, clicks, ...trace }, viewport, captions, changes, postRoll: 0, focus, autoZoom })
 }
+
+test('narration frames nearby subjects together through the last line, with or without automatic clicks', async () => {
+  const box = { x: 200, y: 250, width: 120, height: 50 }
+  const focus = [{ start: 1, end: 3, box }, { start: 3.3, end: 6, box: { ...box, x: 650 } }]
+  const [shot] = await plan([], { focus, changes: assert.fail })
+  assert.deepEqual([shot.start, shot.leave, shot.end], [1, 6, 7])
+  assert.ok(shot.x < 0.2 && shot.x + shot.fraction > 0.77)
+  assert.deepEqual(await plan([click(9)], { focus, autoZoom: false, changes: assert.fail }), [shot])
+  assert.deepEqual(await plan([click(2)], { focus }), [shot])
+  assert.equal((await plan([click(9)], { focus })).length, 2)
+})
+
+test('a scroll between focused lines leaves room for two independent shots', async () => {
+  const box = { x: 60, y: 250, width: 70, height: 50 }
+  const focus = [{ start: 1, end: 4, box }, { start: 4.8, end: 7, box: { ...box, x: 900 } }]
+  const shots = await plan([], { focus, transitions: [{ start: 4.1, end: 4.6 }] })
+  assert.deepEqual(shots.map(s => [s.start, s.end]), [[1, 4.1], [4.8, 8]])
+  // Finish the return just before the last word to preserve a short rest.
+  const quick = await plan([], { focus: [focus[0], { ...focus[1], start: 4.5 }], transitions: [{ start: 4.1, end: 4.35 }] })
+  assert.deepEqual(quick.map(s => [s.start, s.end]), [[1, 3.9], [4.5, 8]])
+})
+
+test('the first cue can enter a close-up and the camera pulls back before the next action', async () => {
+  const box = { x: 60, y: 250, width: 70, height: 50 }
+  const focus = [{ start: 1, end: 4, box }]
+  const near = { x: 95, y: 275 }, far = { x: 950, y: 275 }
+  const cue = { at: 2.7, duration: 0.5, from: far, to: near }
+  const next = { at: 4.3, duration: 0.5, from: near, to: far }
+  const captions = [{ start: 4.3, end: 6, box: { ...box, y: 20 }, avoid: { ...box, x: 900 } }]
+  const [shot] = await plan([], { focus, moves: [cue, next], captions })
+  assert.deepEqual([shot.start, shot.leave, shot.end], [1, 3.3, 4.3])
+  assert.deepEqual(await plan([], { focus, moves: [next] }), [shot])
+  const stationary = { ...click(4.55, near.x, near.y), dwellAt: 4.3 }
+  assert.deepEqual(await plan([stationary], { focus, changes: assert.fail }), [shot])
+  assert.deepEqual(await plan([], { focus, badges: [{ at: 4.3, keyboard: true }], changes: assert.fail }), [shot])
+  assert.equal((await plan([], { focus, captions }))[0].end, 5)
+})
+
+test('narration alone does not wake an idle cursor or hide the response to a click', async () => {
+  const focus = [{ start: 4, end: 7, box: { x: 60, y: 250, width: 70, height: 50 } }]
+  const shots = await plan([], { focus })
+  const trace = createTrace({ x: 500, y: 300 })
+  trace.targets.push({ at: 9, stationary: true })
+  assert.deepEqual(cursorFades(trace, focus, 10, shots), cursorFades(trace, focus, 10))
+  const grid = { columns: 125, rows: 75, cells: new Uint8Array(125 * 75) }
+  grid.cells.fill(1, -10)
+  const changes = async () => [{ during: grid }]
+  assert.deepEqual(await plan([click(5, 85, 275)], { focus, changes }), [])
+  assert.deepEqual(await plan([], { focus, changes, badges: [{ at: 5, keyboard: true, keys: ['Ctrl', 'K'] }] }), [])
+})
+
+test('a focus stays wide if it would crop a comparison, cover the result, or cross a wide action', async () => {
+  const box = { x: 200, y: 250, width: 120, height: 50 }
+  const line = { start: 1, end: 4, box }
+  const focus = [line]
+  assert.deepEqual(await plan([], { focus: [{ ...line, start: 9.3, end: 9.7 }] }), [])
+  assert.deepEqual(await plan([], { focus: [{ ...line, box: { ...box, width: 780 } }] }), [])
+  const wide = [{ ...line, box: { ...box, width: 780 } }]
+  assert.deepEqual(await plan([click(5)], { focus: wide }), await plan([click(5)]))
+  assert.deepEqual(await plan([], { focus: [{ ...line, box: { ...box, x: -20 } }] }), [])
+  assert.deepEqual(await plan([], { focus, captions: [line] }), [])
+  assert.deepEqual(await plan([click(2)], { focus, transitions: [{ start: 2, end: 2.1 }] }), [])
+})
 
 test('only helper clicks with room to ease in trigger a zoom', async () => {
   const noRead = { changes: assert.fail }

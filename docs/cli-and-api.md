@@ -99,7 +99,7 @@ Cancellation skips the failure report. Invalid settings, flow loading errors, an
 | `marks` | Named [timestamps](flow-api.md#timing-and-limits) as `{ name, at }`. |
 | `moveCount`, `clickCount`, `dragCount` | Recorded pointer moves, clicks and drags. A double-click counts as two clicks. A drag counts as one or two moves and zero clicks. |
 | `hiddenFlashes` | Each hidden loading flash as `{ start, end, color }` in seconds, with `color` set to `"white"` or `"black"`. Omitted when none were hidden. |
-| `zooms` | With automatic zoom enabled, each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
+| `zooms` | With automatic zoom or [narration focus](flow-api.md#narration-focus), each close-up as `{ start, end }` in seconds, including the approach and return. Empty when the whole take stays wide. |
 | `captions` | Silent captions, when present, as `{ text, start, end }`. |
 | `lineCount`, `lines` | With voice enabled, the number and timing of [spoken lines](flow-api.md#spoken-lines-in-the-summary). |
 | `audio` | `true` when the file has an audio track. |

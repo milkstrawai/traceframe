@@ -112,7 +112,7 @@ Use [`press('ControlOrMeta+k')`](flow-api.md#keyboard-shortcuts) when a shortcut
 For a walkthrough people will watch in a small player, try adding `--adaptive-cursor --hide-idle-cursor --click-sound` to `record`. All three are optional and work independently, with or without [automatic zoom](#automatic-zoom).
 
 - **Adaptive cursor** makes the arrow 40% larger in a wide shot. As the camera moves in, it gradually removes the extra enlargement. At 1.4× zoom and above, you see the usual zoomed cursor. The tip stays on the same point.
-- **Hide idle cursor** fades the arrow out after two seconds of inactivity. If you point at something during or just before a spoken line, the two seconds start when the line ends. The arrow stays visible while waiting to press and skips short gaps. It returns in time for the next move, click or zoom. The page can still show a tooltip or hover style.
+- **Hide idle cursor** fades the arrow out after two seconds of inactivity. If you point at something during or just before a spoken line, the two seconds start when the line ends. The arrow stays visible while waiting to press and skips short gaps. It returns for the next move, click or automatic click zoom. Narration focus alone leaves it hidden. The page can still show a tooltip or hover style.
 - **Click sound** adds a tap on press and a softer sound on release, including for word-timed clicks. On a [drag](flow-api.md#dragging), the second sound plays when the item drops. Try `--click-volume 0.5` to lower both sounds. Traceframe limits peaks when mixing with narration or external audio. A take without clicks or drags gets no extra audio track.
 
 In `record()`, `recordPage()` or a scene manifest’s `defaults` or `record` settings, use the [JavaScript options](cli-and-api.md#record-options).
@@ -124,6 +124,8 @@ In `record()`, `recordPage()` or a scene manifest’s `defaults` or `record` set
 ### Automatic zoom
 
 Add `--auto-zoom` to `record` to let Traceframe choose which clicks to show up close. A take can stay wide throughout. In JavaScript, pass `autoZoom: true` to `record()` or `recordPage()`. In a scene manifest, put `"autoZoom": true` in `defaults` or one scene’s `record` settings. Importing an existing MP4 as a take keeps its original framing.
+
+Keep a specific click wide with `await click(settingsButton, { zoom: false })`. For an explanation without a click, use [narration focus](flow-api.md#narration-focus). For example, `await say('Compare these totals.', { focus: [lastMonth, thisMonth] })` keeps both totals in view. The agent names the subjects in the flow and Traceframe handles the camera during export.
 
 Traceframe starts moving 0.75 seconds before a [helper click](flow-api.md#pointer), including one timed to a spoken word. It covers most of the distance by the press, then slows to a stop as the result appears. It usually starts pulling back one second after the last press. Typing does not extend the hold. When a click changes most of the page, the camera can pull back sooner to show the result. Leave at least two seconds after the last click to finish wide. With less time, the take can end on the close-up.
 

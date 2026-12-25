@@ -115,9 +115,11 @@ test('commands use press order, avoid the resting pointer and yield to captions'
     { at: 1.1, keys: ['Esc'] }, { at: 1, keys: ['Double-click'] }, { at: 1.5, keys: ['Esc'] }, { at: 3, keys: ['Ctrl', 'K'] },
   ] }
   const spoken = [{ start: 3, end: 4, box: { x: 0, y: 0, ...viewport } }]
-  const badges = await silentOverlays([], { directory, viewport, scale: 1, trace, spoken, changes: async () => [] }, browser)
+  const focus = [{ start: 1.2, end: 2, box: { x: 450, y: 470, width: 350, height: 130 } }]
+  const badges = await silentOverlays([], { directory, viewport, scale: 1, trace, spoken, focus, changes: async () => [] }, browser)
   assert.deepEqual(badges.map(b => [b.start, b.end]), [[1, 1.1], [1.1, 2.9]])
   for (const { box } of badges) assert.ok(box.y + box.height < 550 || box.x > 400 || box.x + box.width < 400)
+  assert.ok(badges[1].box.x < 450 || badges[1].box.y < 470)
 })
 
 test('caller-owned captions use a fresh context in the connected browser', async t => {

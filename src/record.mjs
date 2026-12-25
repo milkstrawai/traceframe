@@ -84,13 +84,16 @@ async function recordFlow({ config, flow, signal, page }) {
     const labels = (trace.labels ?? []).filter(label => label.start < trace.end + config.postRoll)
       .map(label => ({ ...label, end: Math.min(label.end, trace.end + config.postRoll) }))
     const silent = await silentOverlays(labels, { directory, trace, changes, viewport: config.viewport, scale: config.scale, signal,
-      spoken: narrated.captions },
+      spoken: narrated.captions, focus: narrated.focus },
       page?.context().browser() ?? narration?.browser, config.browser ?? process.env.CHROME_PATH)
     await narration?.close()
     const captions = [...(narrated.captions ?? []), ...silent]
-    const zooms = config.autoZoom ? await planZooms({
+    const camera = config.autoZoom || narrated.focus
+    const zooms = camera ? await planZooms({
       trace, captions, changes, viewport: config.viewport, postRoll: config.postRoll, fps: config.video.fps,
+      focus: narrated.focus, autoZoom: config.autoZoom,
     }) : []
+    if (zooms.length && !ffmpeg.perspective) throw new TraceframeError('Narration focus needs the FFmpeg perspective filter.', { code: 'FFMPEG_UNSUPPORTED' })
     const duration = await renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration: narrated.audio, captions, zooms, hiddenFlashes })
     const lines = narrated.audio?.spoken ?? []
     const advice = graphicsAdvice(capture.graphics, Boolean(page))
@@ -112,7 +115,7 @@ async function recordFlow({ config, flow, signal, page }) {
       clickCount: trace.clicks.length,
       dragCount: trace.drags.length,
       ...(hiddenFlashes.length && { hiddenFlashes }),
-      ...(config.autoZoom && { zooms: zooms.map(({ start, end }) => ({ start, end: Math.min(end, duration) })) }),
+      ...(camera && { zooms: zooms.map(({ start, end }) => ({ start, end: Math.min(end, duration) })) }),
       ...(narration ? { lineCount: lines.length, lines } : {}),
       graphics: advice ? { ...capture.graphics, advice } : capture.graphics,
       ...(capture.choppyScrolls && { choppyScrolls: capture.choppyScrolls }),

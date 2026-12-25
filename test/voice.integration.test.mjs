@@ -87,13 +87,17 @@ test('narrates without captions', async () => {
   assert.ok(await grayAt(summary.output, 1, { x: viewport.width / 2, y: viewport.height - 40 }) > 200)
 })
 
-test('narrates a page the caller opened', async () => {
+test('narration can frame a subject on an open page without automatic zoom or captions', async () => {
   const browser = await chromium.launch()
   try {
     const page = await browser.newPage({ viewport })
     await page.setContent(PAGE)
-    const summary = await recordPage({ page, output: join(directory, 'page.mp4'), voice: true, flow: async ({ say }) => say('Hello from an open page.') })
+    const summary = await recordPage({ page, output: join(directory, 'page.mp4'), voice: { captions: false },
+      flow: ({ say }) => say('This button saves the changes on this page.', { focus: page.getByRole('button') }) })
     assert.equal(summary.lineCount, 1)
+    assert.equal(summary.zooms.length, 1)
+    assert.equal(summary.zooms[0].start, summary.lines[0].start)
+    assert.ok(summary.zooms[0].end >= summary.lines[0].end)
     assert.equal(summary.audio, true)
     assert.ok(summary.duration > 1.5)
   } finally {

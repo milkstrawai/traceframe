@@ -150,11 +150,31 @@ With `click` and `on`, **`during` starts before the click**. Here, `reply.waitFo
 | --- | --- |
 | `during` | Run a function alongside speech. Pass it directly as the second argument or use `{ during }`. If the action fails, `say` rejects immediately and omits unfinished speech. A nested `say` queues behind the current speech. |
 | `click`, `on` | Click a locator on the first case-insensitive match of a spoken word or phrase. Supply both options. The first press lands on the word. The [click options](#pointer) also work here. |
+| `focus` | [Frame the subject](#narration-focus) for the spoken line. Pass a visible locator or a nonempty array of locators. |
 | `cues` | [Time actions to several words](#word-cues) in one line. Use this separately from `during` and `click`. |
 | `captionText` | Display different text, e.g. speak `'sixty-three cents'` and show `'$0.63'`. For a name, use phonetic spelling in the spoken line and the correct spelling here. Clicks and cues match the spoken text. |
 | `avoid`, `caption` | Choose [caption placement](#captions) for this line. |
 
 [Phonon](https://huggingface.co/gradium/phonon-31m-en) reads English, including numbers and common abbreviations. It supplies no word timings. Traceframe estimates word starts from the text and audio. In a test of 24 lines, the median error was 0.05 seconds and the largest was 0.21 seconds.
+
+### Narration focus
+
+When the narrator explains a result, name what the viewer should see. The camera chooses the crop and timing. No click, pointer movement, or `--auto-zoom` flag is required.
+
+```js
+await say('Savings reached forty-eight hundred dollars.', { focus: savingsAmount })
+await say('Compare revenue, expenses, and profit.', {
+  focus: [revenue, expenses, profit],
+})
+```
+
+Traceframe measures the subjects just before the line begins. Wait for them to appear and finish scrolling first. Nearby lines can share one steady view. A scroll between lines separates the shots. If a comparison is too wide, a caption would cover it, or there’s too little time for a smooth zoom, the camera stays wide. A drag, scroll, page switch or `zoom: false` click during the explanation also keeps it wide.
+
+Leave a short pause before the next action if it needs its own close-up. If a click or shortcut opens a panel during the line, Traceframe also tries to keep the panel in view.
+
+Focus works with voice captions off. With captions on, it also guides automatic caption placement unless you specify `avoid` or `caption`.
+
+Use `focus` for framing and [word cues](#word-cues) to point at each item in turn. They work together.
 
 ### Word cues
 

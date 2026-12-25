@@ -177,7 +177,7 @@ async function renderBadges(badges, captions, draw, { directory, viewport, scale
   })
 }
 
-export async function silentOverlays(labels, { signal, spoken = [], ...options }, borrowedBrowser, executablePath) {
+export async function silentOverlays(labels, { signal, spoken = [], focus = [], ...options }, borrowedBrowser, executablePath) {
   // A double-click can finish after a later shortcut. The final export trims
   // the last badge, including any extra frames for the mouse or keyboard sound.
   const badges = []
@@ -201,7 +201,7 @@ export async function silentOverlays(labels, { signal, spoken = [], ...options }
     signal?.throwIfAborted()
     const draw = args => drawCaptions(browser, { ...args, signal })
     const silent = labels.length ? await renderLabels({ ...options, labels, prefix: 'silent-caption', draw, signal }) : []
-    if (badges.length) silent.push(...await renderBadges(badges, [...spoken, ...silent], draw, options))
+    if (badges.length) silent.push(...await renderBadges(badges, [...spoken, ...silent, ...focus], draw, options))
     return silent
   } finally {
     if (!borrowedBrowser) await browser.close()

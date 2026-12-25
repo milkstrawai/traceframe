@@ -37,11 +37,13 @@ export async function probeFfmpeg({ audio = false, autoZoom = false, signal } = 
   if (!/^\s*D\s+lavfi\s/m.test(devices.stdout) || !/^\s*\S+\s+movie\s/m.test(filters.stdout)) {
     throw new TraceframeError('System FFmpeg needs the lavfi input device and the movie filter to render animated overlays.', { code: 'FFMPEG_UNSUPPORTED' })
   }
-  if (autoZoom && !/^\s*\S+\s+perspective\s/m.test(filters.stdout)) {
+  const perspective = /^\s*\S+\s+perspective\s/m.test(filters.stdout)
+  if (autoZoom && !perspective) {
     throw new TraceframeError('Automatic zoom needs the FFmpeg perspective filter.', { code: 'FFMPEG_UNSUPPORTED' })
   }
   return {
     major,
+    perspective,
     filterComplexFileOption: filterComplexFileOption(major),
     // FFmpeg 7's pass mode cuts off padded main-video frames at the original EOF.
     overlayEofAction: major === 7 ? 'repeat' : 'pass',
