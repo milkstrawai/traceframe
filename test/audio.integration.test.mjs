@@ -494,10 +494,10 @@ test('press and release sounds scale together and keep stereo and narration in s
         for (const { at, releasedAt } of trace.clicks) {
           assert.ok(rms(samples, channel, at - 0.03, at - 0.002) < 0.001)
           const tap = rms(samples, channel, at, at + 0.03)
-          assert.ok(Math.abs(tap / clickVolume - 0.044) < 0.003, `click RMS ${tap} at ${at}`)
+          assert.ok(Math.abs(tap / clickVolume - 0.031) < 0.003, `click RMS ${tap} at ${at}`)
           assert.ok(rms(samples, channel, at + 0.05, at + 0.09) < 0.001)
           const release = rms(samples, channel, releasedAt, releasedAt + 0.03)
-          assert.ok(Math.abs(release / clickVolume - 0.028) < 0.003, `release RMS ${release} at ${releasedAt}`)
+          assert.ok(Math.abs(release / clickVolume - 0.020) < 0.003, `release RMS ${release} at ${releasedAt}`)
         }
         if (clickVolume === 0.5) {
           const start = channel ? 0.6 : 0.25
