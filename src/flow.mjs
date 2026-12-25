@@ -15,6 +15,7 @@ export const DWELL_SECONDS = 0.25
 // People hold a mouse button for about 100 ms, long enough for press styles such as :active to show.
 const PRESS_HOLD_MS = 100
 const MOVE_SAMPLE_MS = 1000 / 30
+const characters = new Intl.Segmenter()
 const pendingTimedScrolls = new WeakMap()
 // A label or custom widget inside a row can have its own click action.
 const CONTROLS = 'a, button, input, textarea, select, label, summary, [tabindex], [contenteditable], [onclick], ' +
@@ -54,7 +55,7 @@ function voiceSettings(voice) {
 // is already under the pointer. A target without a box ends the one before.
 // Transitions ({ start, end }) mark scrolls, page switches, drags and clicks that must stay wide.
 export function createTrace(initialPointer) {
-  return { initialPointer, moves: [], clicks: [], drags: [], badges: [], targets: [], marks: [], transitions: [] }
+  return { initialPointer, moves: [], clicks: [], drags: [], badges: [], typing: [], targets: [], marks: [], transitions: [] }
 }
 
 function modifierKeys(modifiers) {
@@ -310,7 +311,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       // Only display explicit commands. Never listen to the page's keyboard or capture typed text.
       if (!key || !(/^(Enter|Escape|Tab|Space|Backspace|Delete|Home|End|PageUp|PageDown|Arrow(Left|Right|Up|Down)|F([1-9]|1[0-2]))$/.test(key)
         || (keys.length && /^[!-~]$/.test(key)))) {
-        throw new TraceframeError('press() needs a shortcut such as Control+k or a command key such as Escape. Use Playwright for typing.', { code: 'INVALID_FLOW' })
+        throw new TraceframeError('press() needs a shortcut such as Control+k or a command key such as Escape. Use type() for text.', { code: 'INVALID_FLOW' })
       }
       signal?.throwIfAborted()
       await withModifiers(page.keyboard, keys, async () => {
@@ -322,6 +323,50 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
         trace.badges.push({ at, keys: keyNames(keys, key), keyboard: true })
       })
     },
+    type: withHandles(async (handles, locator, text, { delay = 80 } = {}) => {
+      if (typeof locator?.elementHandle !== 'function' || typeof text !== 'string' ||
+        !Number.isFinite(delay) || delay < 0 || delay > LIMITS.maxActionDuration * 1000) {
+        throw new TraceframeError('type() needs a field locator, text and an optional delay in milliseconds from 0 to 30000.', { code: 'INVALID_FLOW' })
+      }
+      signal?.throwIfAborted()
+      checkPage(locator)
+      if (!text) return
+      await locator.waitFor({ signal }).catch((error) => {
+        throw fromTimeout(error, `${locator} did not become visible for typing.`, 'FLOW_TARGET_MISSING')
+      })
+      const field = await locator.elementHandle({ signal })
+      handles.push(field)
+      await field.waitForElementState('editable', { signal }).catch((error) => {
+        throw fromTimeout(error, `${locator} stayed disabled or read-only.`, 'FLOW_TARGET_DISABLED')
+      })
+      // A password field can reveal itself on focus or during typing.
+      let silent = !delay || (await field.evaluate(typingState)).password
+      signal?.throwIfAborted()
+      checkPage(locator)
+      await field.focus()
+      for (const { segment, index } of characters.segment(text.replaceAll('\r\n', '\n'))) {
+        if (index && delay) await sleep(delay)
+        const state = await field.evaluate(typingState).catch(() => null)
+        if (!state?.focused || !state.editable) {
+          throw new TraceframeError('The typing target is no longer focused or editable.', { code: 'FLOW_TARGET_MOVED' })
+        }
+        silent ||= state.password
+        signal?.throwIfAborted()
+        checkPage(locator)
+        // Playwright splits multi-code-point characters across input events.
+        if (segment.length > 1) await page.keyboard.insertText(segment)
+        else await page.keyboard.type(segment)
+        // Limit rapid bursts to one tap every 40 ms. Keep times only.
+        const at = secondsSince(clock)
+        if (silent || at - (trace.typing.at(-1) ?? -Infinity) < 0.04) continue
+        // A key can redirect focus to a password field or submit the form.
+        const after = await field.evaluate(typingState).catch(() => null)
+        silent = Boolean(after?.password)
+        if (after?.focused && !silent) trace.typing.push(at)
+      }
+      // Give the last character a chance to paint, even with no post-roll.
+      await sleep(PRESS_HOLD_MS)
+    }),
     drag: withHandles(async (handles, from, to, { duration = 0.8, dwell } = {}) => {
       if (typeof from?.elementHandle !== 'function') {
         throw new TraceframeError('drag requires a source locator.', { code: 'INVALID_FLOW' })
@@ -408,6 +453,17 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     }) ?? (async () => {
       throw new TraceframeError('say() needs voice: export voice = true from the flow file, or pass voice: true to recordPage.', { code: 'INVALID_FLOW' })
     }),
+  }
+}
+
+// Typing sounds follow scripted keystrokes, including in editors that handle
+// the keys themselves. Never inspect a field's value or listen to page input.
+function typingState(field) {
+  return {
+    focused: field.matches(':focus') && !field.shadowRoot?.activeElement,
+    editable: field.matches(':read-write, [role="textbox"], [role="searchbox"]') &&
+      !field.readOnly && !field.matches('[aria-readonly="true"], [aria-disabled="true"]'),
+    password: field.type === 'password' || field.matches('[autocomplete~="current-password" i], [autocomplete~="new-password" i]'),
   }
 }
 

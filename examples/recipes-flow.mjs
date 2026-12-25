@@ -2,12 +2,12 @@ export async function ready({ page }) {
   await page.getByRole('heading', { name: 'Conversation demo' }).waitFor()
 }
 
-export default async function ({ page, click, hover, wait }) {
+export default async function ({ page, click, type, hover, wait }) {
   const message = page.getByRole('textbox', { name: 'Message' })
   const replies = page.getByRole('list', { name: 'Replies' }).getByRole('listitem')
   for (const [index, text] of ['Give me a short summary.', 'هل يمكنك التوضيح؟'].entries()) {
     await click(message)
-    await message.pressSequentially(text, { delay: 45 })
+    await type(message, text, { delay: 45 })
     await click(page.getByRole('button', { name: 'Send', exact: true }))
     await replies.nth(index).waitFor({ timeout: 60_000 })
     await wait(0.6)

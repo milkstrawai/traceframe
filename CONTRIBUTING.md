@@ -47,7 +47,7 @@ The cursor, click pulse and sample icons are original work under the repository�
 
 The press and release sounds in `src/assets/click.pcm` and `src/assets/release.pcm` are trimmed, filtered and level-adjusted excerpts of [MacBook Pro trackpad (48/24) by neilraouf](https://freesound.org/people/neilraouf/sounds/467490/) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Both files are 58 ms of mono signed 16-bit little-endian PCM at 48 kHz.
 
-The keyboard sounds in `src/assets/shortcut.pcm` and `src/assets/key.pcm` are trimmed, filtered and level-adjusted excerpts of [Computer keyboard typing and keystrokes – Apple MacBook Pro 2018 by khenshom](https://freesound.org/people/khenshom/sounds/565645/) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). Each file uses the same PCM format and includes 179 ms of audio, with key contact at 18 ms.
+The keyboard sounds use the same PCM format and come from [Computer keyboard typing and keystrokes – Apple MacBook Pro 2018 by khenshom](https://freesound.org/people/khenshom/sounds/565645/) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). All are trimmed, filtered and level-adjusted. In `src/assets/`, `shortcut.pcm` and `key.pcm` are 179 ms each with contact at 18 ms. The six softer typing samples (`type-1.pcm` through `type-6.pcm`) are 103 ms each with contact at 12 ms.
 
 ## Release
 

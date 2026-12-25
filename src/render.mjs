@@ -12,6 +12,8 @@ import { TraceframeError } from './errors.mjs'
 
 const ASSETS = join(import.meta.dirname, 'assets')
 const CLICK = { duration: 0.24, scaleStart: 0.7, scaleEnd: 1.25 }
+// Vary the sound independently of the letters, with the same mix on every render.
+const TYPING_ORDER = [1, 4, 2, 5, 3, 6, 5, 3, 1, 2, 6, 4, 3, 2, 5, 1, 3, 6, 2, 4, 1, 5]
 // Under the narration, audio is turned down while a line is spoken, just enough to sit 18 dB below the voice there,
 // fading over 0.2 seconds on either side. Audio already that quiet is left as it is, and nothing is turned up. Lines
 // less than a second apart share one dip, so the audio does not swell between them.
@@ -179,7 +181,7 @@ function quoteFilterValue(value) {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 
-// Write short sounds on a sparse mono track. Both keyboard samples include
+// Write short sounds on a sparse mono track. Both command samples include
 // 18 ms of travel before contact and the natural return of the key.
 async function writeClicks(path, trace) {
   const sounds = pointerPresses(trace).flatMap(({ at, releasedAt }) => [
@@ -188,6 +190,10 @@ async function writeClicks(path, trace) {
   for (const { at, keyboard, keys } of trace.badges ?? []) {
     if (keyboard) sounds.push({ at: at - 0.018, name: keys.length > 1 ? 'shortcut' : 'key' })
   }
+  // The softer typing samples have 12 ms of travel before contact.
+  trace.typing?.forEach((at, i) => {
+    sounds.push({ at: at - 0.012, name: `type-${TYPING_ORDER[i % TYPING_ORDER.length]}` })
+  })
   if (!sounds.length) return 0
   const clips = {}
   const track = await open(path, 'w+')
@@ -196,7 +202,7 @@ async function writeClicks(path, trace) {
     for (const { at, name } of sounds.sort((a, b) => a.at - b.at)) {
       const clip = clips[name] ??= await readFile(join(ASSETS, name + '.pcm'))
       const start = Math.max(0, Math.round(at * 48000)) * 2
-      // A shortcut just after a click can overlap the mouse release. Keep both.
+      // Keep overlapping sounds, including the previous key's return during fast typing.
       let data = clip
       if (start < end) {
         data = Buffer.alloc(clip.length)

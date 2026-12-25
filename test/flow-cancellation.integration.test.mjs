@@ -23,6 +23,16 @@ async function withPage(html, run) {
   }
 }
 
+test('cancelling type stops before the next character', async () => {
+  await withPage('<input oninput="cancelTyping()">', async ({ api, page, controller }) => {
+    await page.exposeFunction('cancelTyping', () => controller.abort())
+    const field = page.locator('input')
+    await assert.rejects(api.type(field, 'demo', { delay: 1000 }), { name: 'AbortError' })
+    assert.equal(await field.inputValue(), 'd')
+    await assert.rejects(api.type(field, ''), { name: 'AbortError' })
+  })
+})
+
 test('aborting an enabled-state wait cannot deliver a later untraced click', { timeout: 15_000 }, async () => {
   await withPage('<button disabled onclick="this.dataset.clicked = 1">Save</button>', async ({ page, controller, trace, api }) => {
     const waiting = Promise.withResolvers()

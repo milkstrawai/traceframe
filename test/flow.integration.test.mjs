@@ -143,6 +143,106 @@ test('shortcuts and special clicks drive the page and trace only the requested c
   })
 })
 
+test('type records one time per visible character without storing text or displaying keys', async () => {
+  await withPage('<textarea></textarea><input type="password"><div contenteditable></div>', async ({ api, page, trace }) => {
+    const field = page.locator('textarea')
+    const text = 'Aéع👋🏽e\u0301\r\n'
+    await api.type(field, text, { delay: 50 })
+    assert.equal(await field.inputValue(), text.replace('\r\n', '\n'))
+    assert.equal(trace.typing.length, 6)
+    assert.ok(trace.typing.every(Number.isFinite))
+    assert.deepEqual(trace.badges, [])
+    assert.ok(!JSON.stringify(trace).includes('Aéع'))
+
+    await api.type(page.locator('input'), 'demo')
+    await api.type(page.locator('div'), 'instant', { delay: 0 })
+    assert.equal(await page.locator('input').inputValue(), 'demo')
+    assert.equal(await page.locator('div').textContent(), 'instant')
+    assert.equal(trace.typing.length, 6)
+  })
+})
+
+test('type waits for a visible editor and spaces out rapid taps', async () => {
+  await withPage(`<dialog><div role="textbox" tabindex="0" style="width:10em;height:2em"
+    onkeydown="this.textContent+=event.key"></div></dialog><p contenteditable></p>`, async ({ api, page, trace }) => {
+    await page.evaluate(() => setTimeout(() => document.querySelector('dialog').showModal(), 200))
+    await api.type(page.getByRole('textbox', { includeHidden: true }), 'hi')
+    assert.equal(await page.getByRole('textbox').textContent(), 'hi')
+    assert.equal(trace.typing.length, 2)
+    await page.locator('dialog').evaluate(node => node.close())
+    await api.type(page.locator('p'), 'quick typing', { delay: 1 })
+    assert.equal(await page.locator('p').textContent(), 'quick typing')
+    assert.ok(trace.typing.length > 2)
+    assert.ok(trace.typing.every((at, i) => !i || Math.round((at - trace.typing[i - 1]) * 1000) >= 40))
+  })
+})
+
+test('type keeps a complete character in its field when the page moves focus', async () => {
+  await withPage('<input type=password oninput="this.nextElementSibling.focus()"><input>', async ({ api, page, trace }) => {
+    const fields = page.locator('input')
+    await assert.rejects(api.type(fields.first(), '👋🏽b'), { code: 'FLOW_TARGET_MOVED' })
+    assert.equal(await fields.first().inputValue(), '👋🏽')
+    assert.equal(await fields.last().inputValue(), '')
+    assert.deepEqual(trace.typing, [])
+  })
+})
+
+test('type stops if the flow switches tabs between characters', async () => {
+  await withPage('<input>', async ({ page, trace }) => {
+    const other = await browser.newPage()
+    try {
+      await other.setContent('<input>')
+      await other.locator('input').focus()
+      const api = createFlowApi({ page, trace, clock: Date.now(), viewport: page.viewportSize(), switchTo: async next => next })
+      const type = page.keyboard.type.bind(page.keyboard)
+      page.keyboard.type = async key => {
+        await type(key)
+        await api.switchPage(other)
+      }
+      await assert.rejects(api.type(page.locator('input'), 'ab'), { code: 'INVALID_FLOW' })
+      assert.equal(await page.locator('input').inputValue(), 'a')
+      assert.equal(await other.locator('input').inputValue(), '')
+    } finally {
+      await other.close()
+    }
+  })
+})
+
+test('type keeps revealed passwords and keys redirected to passwords silent', async () => {
+  await withPage(`<input type=password onfocus="this.type='text'"><input autocomplete="current-password">
+    <input onkeydown="this.nextElementSibling.focus()"><input type=password>`, async ({ api, page, trace }) => {
+    const fields = page.locator('input')
+    await api.type(fields.first(), 'demo')
+    await api.type(fields.nth(1), 'demo')
+    await assert.rejects(api.type(fields.nth(2), 'ab'), { code: 'FLOW_TARGET_MOVED' })
+    assert.deepEqual(trace.typing, [])
+  })
+})
+
+test('type follows scripted keys when an editor handles the edit itself', async () => {
+  await withPage(`<div contenteditable onbeforeinput="event.preventDefault(); this.textContent+=event.data"></div>`, async ({ api, page, trace }) => {
+    const field = page.locator('div')
+    await api.type(field, 'hi')
+    assert.equal(await field.textContent(), 'hi')
+    assert.equal(trace.typing.length, 2)
+  })
+})
+
+test('type can submit a form on the last key and stops if more text remains', async () => {
+  await withPage('', async ({ api, page }) => {
+    await page.route('https://example.test/**', route => route.fulfill({
+      contentType: 'text/html', body: '<form action="/done"><input name="q"></form>',
+    }))
+    const field = page.locator('input')
+    await page.goto('https://example.test/')
+    await api.type(field, 'hi\r\n')
+    await page.waitForURL('https://example.test/done?q=hi')
+    await assert.rejects(api.type(field, 'go\nmore'), { code: 'FLOW_TARGET_MOVED' })
+    await page.waitForURL('https://example.test/done?q=go')
+    assert.equal(await field.inputValue(), '')
+  })
+})
+
 test('a trailing plus is the shortcut key with the platform modifier', async () => {
   await withPage('<body onkeydown="if(event.ctrlKey || event.metaKey) document.title=event.key">', async ({ api, page, trace }) => {
     await api.press('ControlOrMeta++')

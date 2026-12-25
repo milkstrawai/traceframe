@@ -153,6 +153,11 @@ test('invalid commands fail before moving or pressing anything', async () => {
   for (const key of ['a', 'typed text', 'Ctrl+k', 'Shift+hello', 'Control+', 'Control++k', '+', null]) {
     await assert.rejects(api.press(key), { code: 'INVALID_FLOW' })
   }
+  await assert.rejects(api.type('input', 'demo'), { code: 'INVALID_FLOW' })
+  await assert.rejects(api.type(target(page), 42), { code: 'INVALID_FLOW' })
+  for (const delay of [-1, NaN, 30001, '40']) {
+    await assert.rejects(api.type(target(page), 'demo', { delay }), { code: 'INVALID_FLOW' })
+  }
   assert.deepEqual(trace, createTrace(trace.initialPointer))
 })
 

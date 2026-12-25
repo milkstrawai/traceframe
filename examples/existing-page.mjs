@@ -14,9 +14,9 @@ try {
   const summary = await recordPage({
     page, scale: 2, fps: 60,
     output: process.argv[2] ?? '.traceframe/existing-page.mp4',
-    flow: async ({ click, wait, signal }) => {
+    flow: async ({ click, type, wait, signal }) => {
       await click(message)
-      await message.pressSequentially('Record this existing page.', { delay: 45, signal })
+      await type(message, 'Record this existing page.', { delay: 45 })
       await click(page.getByRole('button', { name: 'Send', exact: true }))
       await replies.first().waitFor({ signal })
       await wait(3)
