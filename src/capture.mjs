@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { runFiles } from './config.mjs'
 import { alignDrags } from './cursor.mjs'
 import { TraceframeError } from './errors.mjs'
-import { addDiagnostics, collectPageMessages, retainedFile } from './diagnostics.mjs'
+import { addDiagnostics, collectPageMessages, publicMessage, retainedFile } from './diagnostics.mjs'
 import { createFlowApi, createTrace, secondsSince } from './flow.mjs'
 import { choppyScrolls, createCaptureStats } from './capture-stats.mjs'
 import { createJpegCapture } from './jpeg-capture.mjs'
@@ -15,6 +15,10 @@ const PLAYWRIGHT_DEFAULT_TIMEOUT = 30_000
 const FIRST_FRAME_TIMEOUT = 10_000
 const GEOMETRY_CHECK_TIMEOUT = 10_000
 const FAILURE_SCREENSHOT_TIMEOUT = 5_000
+const PICTURE_TIMEOUT = 2_000
+const QUIET_MS = 250
+// Leave time to paint the last action, without extending the video while a final check is pending.
+const FINAL_PAINT_MS = 100
 // Playwright uses the screencast fps only to let Chromium have 10 frames in flight above 30,
 // otherwise 5. Export sets the output rate, so 30 FPS output keeps the larger allowance: with 5,
 // a busy machine captured fewer pictures without saving any work.
@@ -46,26 +50,40 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     ? { graphics: await inspectGraphics(page.context().browser(), signal) }
     : await launchBrowser(config, { handleSignals: !callerSignal, signal })
   let clock
+  let lastFrameAt = Infinity
   let heartbeat
   const reservations = new Map()
   const pageMessages = collectPageMessages()
   const navigations = []
   let subscriptionId = 0
   let subscription
+  let checkPicture, quiet, probe
   let transition
   let failed = false
   let capture
   function onNavigation(frame) {
     if (frame === subscription.mainFrame()) navigations.push({ at: secondsSince(clock), source: subscriptionId })
   }
+  // A crash can otherwise go unnoticed if the flow only waits or speaks from here on.
+  function onCrash() {
+    captureErrors.abort(new TraceframeError('The recorded page crashed.', { code: 'PAGE_CRASHED' }))
+  }
+  function pageClosed(cause) {
+    return new TraceframeError('The recorded page closed before the take ended. Keep it open, or call switchPage() with a page that stays open.', { code: 'PAGE_CLOSED', cause })
+  }
   async function stopSubscription({ allowClosed = false } = {}) {
     const previous = subscription
-    previous?.off('framenavigated', onNavigation)
+    if (!previous) return
+    clearTimeout(quiet)
+    probe?.abort()
+    previous.off('framenavigated', onNavigation)
+    previous.off('crash', onCrash)
     subscription = undefined
-    if (previous && !(allowClosed && previous.isClosed())) await previous.screencast.stop()
+    if (!previous.isClosed()) await previous.screencast.stop()
+    else if (!allowClosed) throw pageClosed()
   }
   async function stopCapture() {
-    const stoppedAt = Date.now()
+    const stoppedAt = Math.min(Date.now(), lastFrameAt)
     try { await stopSubscription() } finally { await capture?.stop(stoppedAt) }
   }
   // After a failure, flush the frames captured so far before the browser closes, including on slower disks.
@@ -104,8 +122,8 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       // Frames from the outgoing tab can arrive after the first frame from the new tab.
       const source = ++subscriptionId
       const firstFrame = Promise.withResolvers()
-      let firstSize
-      await target.screencast.start({ size: { width: config.video.width, height: config.video.height }, fps: SCREENCAST_FPS, quality: config.captureQuality, onFrame: frame => {
+      let firstSize, newest
+      function append(frame, recovered = false) {
         const size = frameSize(frame)
         firstFrame.resolve(frame)
         firstSize ??= size
@@ -113,10 +131,41 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
           captureErrors.abort(new TraceframeError(`Screencast frames changed size during recording, from ${describeSize(firstSize)} to ${describeSize(size)}. Keep the page geometry fixed while recording.`, { code: 'CAPTURE_SIZE_CHANGED' }))
           return
         }
-        stats.observe(frame.timestamp, performance.now())
+        // A resized viewport can produce the same scaled JPEG, so always check geometry first.
+        if (recovered && (frame.timestamp < newest.timestamp || frame.data.equals(newest.data))) return
+        // A fresh picture can catch motion partway through. Check again until it settles or the take ends.
+        if (newest && Date.now() + QUIET_MS < lastFrameAt && source === subscriptionId && subscription === target) {
+          clearTimeout(quiet)
+          probe?.abort()
+          quiet = setTimeout(checkPicture, QUIET_MS)
+        }
+        if (!newest || frame.timestamp >= newest.timestamp) newest = frame
         return capture.append({ ...frame, source })
-      } })
+      }
+      // Chromium can drop the last frame of a movement while ten earlier frames await acknowledgement.
+      // Once the page goes quiet, nothing would replace the stale picture. Also check as the take ends.
+      checkPicture = async () => {
+        clearTimeout(quiet)
+        probe?.abort()
+        probe = new AbortController()
+        const frame = await withDeadline(deadline => currentPicture(target, config, deadline), PICTURE_TIMEOUT,
+          new Error('No picture arrived.'), AbortSignal.any([signal, probe.signal])).catch(() => undefined)
+        if (!frame || subscription !== target || source !== subscriptionId) return
+        // Prefer an on-time final paint. If it never arrived, use the slow check without prolonging the take.
+        if (frame.timestamp > lastFrameAt) {
+          if (newest.timestamp > lastFrameAt - FINAL_PAINT_MS) return
+          frame.timestamp = lastFrameAt
+        }
+        await append(frame, true)
+      }
+      function onFrame(frame) {
+        stats.observe(frame.timestamp, performance.now())
+        if (frame.timestamp > lastFrameAt) return
+        return append(frame)
+      }
+      await target.screencast.start({ size: { width: config.video.width, height: config.video.height }, fps: SCREENCAST_FPS, quality: config.captureQuality, onFrame })
       subscription = target
+      target.on('crash', onCrash)
       actionSignal.throwIfAborted()
       const frame = await withDeadline(
         () => firstFrame.promise,
@@ -178,7 +227,9 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
           if (transition) await transition
         } catch (error) {
           if (flowSignal.aborted || error instanceof TraceframeError) throw error
-          throw new TraceframeError(error instanceof Error ? error.message : String(error), { code: 'FLOW_FAILED', cause: error })
+          const message = publicMessage(error)
+          if (page.isClosed() && message.includes('Target page, context or browser has been closed')) throw pageClosed(error)
+          throw new TraceframeError(message, { code: 'FLOW_FAILED', cause: error })
         } finally {
           trace.end = secondsSince(clock)
         }
@@ -187,13 +238,24 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       new TraceframeError(`Flow exceeded the ${config.flowTimeout}-second flow timeout. Raise it with the flowTimeout option, or --flow-timeout.`, { code: 'FLOW_TOO_LONG' }),
       signal,
     )
-    await delay(config.postRoll * 1000, undefined, { signal })
+    if (page.isClosed()) throw pageClosed()
+    lastFrameAt = clock + trace.end * 1000 + Math.max(config.postRoll * 1000, FINAL_PAINT_MS)
+    if (config.postRoll) {
+      // The final check supersedes this one if it is still pending when the post-roll ends.
+      void checkPicture()
+      await delay(config.postRoll * 1000, undefined, { signal })
+    }
+    // The check can finish before Chromium delivers the last paint on the live stream.
+    await Promise.all([checkPicture(), delay(Math.max(0, lastFrameAt - Date.now()), undefined, { signal })])
+    signal.throwIfAborted()
     // Stop the page subscription only once, including when shutdown fails.
     await stopCapture()
     const summary = stats.summary()
     const choppy = choppyScrolls(summary.scrolls, { fps: config.video.fps, scale: config.scale })
     // Each new page picture's time in seconds from the first frame, and where it lies in the capture.
     const pictures = capture.pictures.map(({ timestamp, ...picture }) => ({ at: (timestamp - clock) / 1000, ...picture }))
+    // The screencast can also deliver the last change during the check. Give it at least one output frame.
+    trace.end = Math.max(trace.end, pictures.at(-1).at + 1 / config.video.fps - config.postRoll)
     alignDrags(trace.moves, pictures, config.video.fps)
     return { rawPath, trace, pictures, navigations, startedAt: clock, graphics, ...(choppy.length && { choppyScrolls: choppy }),
       ...(config.captureDiagnostics ? { captureStats: { ...summary, ...capture.stats } } : {}) }
@@ -220,6 +282,24 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       if (failed) await browser.close().catch(() => {})
       else await browser.close()
     }
+  }
+}
+
+// A separate Chromium screencast starts with a fresh picture even when the page's JavaScript is busy.
+async function currentPicture(page, { video, captureQuality }, signal) {
+  const session = await page.context().newCDPSession(page)
+  try {
+    signal.throwIfAborted()
+    const picture = Promise.withResolvers()
+    session.once('Page.screencastFrame', picture.resolve)
+    session.send('Page.startScreencast', { format: 'jpeg', quality: captureQuality,
+      maxWidth: video.width, maxHeight: video.height, maxFramesInFlight: 1 }).catch(picture.reject)
+    const { data, metadata } = await raceAbort(picture.promise, signal)
+    const timestamp = metadata.timestamp ? metadata.timestamp * 1000 : Date.now()
+    return { data: Buffer.from(data, 'base64'), timestamp, viewportWidth: metadata.deviceWidth, viewportHeight: metadata.deviceHeight }
+  } finally {
+    // Detaching can wait for the page to respond or dismiss a dialog.
+    session.detach().catch(() => {})
   }
 }
 
@@ -294,6 +374,6 @@ async function waitForReady(page, flow, config, signal) {
     await flow.ready?.({ page, signal })
     page.setDefaultTimeout(PLAYWRIGHT_DEFAULT_TIMEOUT)
   } catch (error) {
-    throw new TraceframeError(`Ready check failed: ${error instanceof Error ? error.message : error}`, { code: 'READY_FAILED', cause: error })
+    throw new TraceframeError(`Ready check failed: ${publicMessage(error)}`, { code: 'READY_FAILED', cause: error })
   }
 }

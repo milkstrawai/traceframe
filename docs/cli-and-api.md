@@ -36,7 +36,7 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--gpu <auto\|off>` | `gpu` | [Try hardware acceleration](performance.md#gpu-rendering) with software fallback (`auto`, default), or force software rendering (`off`). |
 | `--ready-timeout <seconds>` | `readyTimeout` | Playwright timeout for navigation and individual operations in `ready`. Positive, default 30. |
 | `--flow-timeout <seconds>` | `flowTimeout` | Total time for the flow, including waits and speech. Positive, default 120. |
-| `--post-roll <seconds>` | `postRoll` | Extra recording after the flow. Zero or more, default 0.3. |
+| `--post-roll <seconds>` | `postRoll` | Extra recording after the flow. Zero or more, default 0.3. Even at zero, Traceframe allows up to 100 ms for a [final paint](performance.md#how-capture-works) and one frame to show it. |
 | `--run-dir <path>` | `runDirectory` | Keep [raw capture and diagnostics](#run-directory). |
 | `--audio <path>`, `--audio-offset <seconds>` | `audio` | [External audio](#add-audio) and its start time. Offset defaults to 0. |
 | `--crf <0–51>` | `crf` | x264 quality. Lower values give higher quality. Default 16. |
@@ -236,7 +236,7 @@ This snippet assumes a prepared 2× page with a message ready to send. For a com
 
 **During capture**
 
-Keep the page open and its size fixed until the call settles. A changed frame size stops capture with `CAPTURE_SIZE_CHANGED`. Use [`switchPage()`](recording-flows.md#recording-a-popup) for another tab. Overlapping recordings on the same page fail with `PAGE_RECORDING_ACTIVE`. Disable other screencasts, context video, and tracing screenshots to avoid stale or incorrectly sized frames.
+Keep the page open and its size fixed until the call settles. A changed frame size stops capture with `CAPTURE_SIZE_CHANGED`. A crash stops it with `PAGE_CRASHED`. If you close a recorded popup, call [`switchPage()`](recording-flows.md#recording-a-popup) to return to an open tab. Continuing on a closed page or ending the take there fails with `PAGE_CLOSED`. Overlapping recordings on the same page fail with `PAGE_RECORDING_ACTIVE`. Disable other screencasts, context video, and tracing screenshots to avoid stale or incorrectly sized frames.
 
 Await each helper and pass `signal` to operations that support cancellation. Traceframe releases a pressed button and stops further helper actions. An issued action or arbitrary callback code can still finish after a timeout. You can reuse the page after a successful screencast stop, even following a flow failure. If startup or shutdown fails, you may need a fresh page or context.
 
@@ -336,7 +336,13 @@ When available, `error.diagnostics` includes the following fields.
 | `pageMessages` | Up to five recent console errors and uncaught exceptions, oldest first. Each has `kind` (`console` or `exception`), `text`, and `at` in seconds when capture has started. |
 | `capturePath`, `screenshotPath`, `failurePath` | Absolute paths of [retained files](#run-directory) saved for this attempt. The JSON report contains `code`, `message`, and diagnostics. |
 
-Page errors can include URLs. Traceframe strips queries and fragments from URL-like words, hides credentials after a scheme when it sees `@` (except path segments like `/@vite/client`), and truncates messages at `data:`, even within `metadata:`. **Treat logs and screenshots as private.** Screenshot collection has a five-second budget. Diagnostic errors never replace the original failure.
+Page errors can include URLs. Traceframe strips queries and fragments from URL-like words, hides credentials after a scheme when it sees `@` (except path segments like `/@vite/client`), and truncates messages at `data:`, even within `metadata:`.
+
+When Playwright includes a call log in a setup or flow error, Traceframe keeps the summary, the initial locator and common reasons an action failed, such as a disabled button. The same URL filtering can shorten a locator, including an XPath starting with `//`. Check the reported flow line for the full selector.
+
+Traceframe omits the remaining log and response body from the error message, CLI and `failure.json` because they can contain form values, headers and cookies. It also removes input quoted by JSON parsing errors.
+
+**Treat logs and screenshots as private.** Log `error.message` if you need the summary. Printing the whole error can expose the original exception through `error.cause`. Page text, selectors and your own errors can still contain sensitive data. Screenshot collection has a five-second budget. Diagnostic errors never replace the original failure.
 
 Pass an `AbortSignal` to cancel. The API cleans up before rejecting with the signal’s reason. When supplying a signal, handle process interrupts yourself. For batches, share the signal and await the active call before exiting. Forward interrupts to CLI subprocesses and use `exec` in POSIX encoder wrappers so FFmpeg receives the signal.
 

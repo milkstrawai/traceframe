@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 import { captionSubject } from './captions.mjs'
+import { publicMessage } from './diagnostics.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
 
@@ -26,7 +27,7 @@ export async function loadFlow(path, viewport) {
   try {
     module = await import(pathToFileURL(path).href)
   } catch (error) {
-    throw new TraceframeError(`Could not load flow: ${path}: ${error instanceof Error ? error.message : error}`, { code: 'INVALID_FLOW', cause: error })
+    throw new TraceframeError(`Could not load flow: ${path}: ${publicMessage(error)}`, { code: 'INVALID_FLOW', cause: error })
   }
   if (typeof module.default !== 'function') throw new TraceframeError('Flow must export a default function.', { code: 'INVALID_FLOW' })
   return { ...createFlow(module.default, viewport, module.initialPointer, module.voice), ready: module.ready }
