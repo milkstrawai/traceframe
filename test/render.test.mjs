@@ -53,14 +53,16 @@ test('a cancelled move stops partway along its original easing curve', () => {
 test('draws captions over the page and under the click pulses and cursor', () => {
   const trace = { initialPointer: { x: 10, y: 20 }, moves: [{ at: 0, duration: 0.5, from: { x: 10, y: 20 }, to: { x: 50, y: 60 } }], clicks: [{ at: 1, point: { x: 50, y: 60 } }] }
   const captions = [{ path: 'one.png', start: 0.5, end: 1.5, x: 10, y: 20 }, { path: 'two.png', start: 2, end: 3.25, x: 30, y: 40 }]
-  const { captureGraph, script } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 60, audio: { offset: 0 }, captions, overlayEofAction: 'pass' })
+  const { captureGraph, script, audioScript } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 60, audio: { offset: 0 }, captions, overlayEofAction: 'pass' })
   assert.match(captureGraph, /fps=60$/)
   assert.match(captureGraph, /format=yuv420p,colorspace=[^,]*,tpad=/)
   assert.match(script, /^\[0:v\]null\[page0\];\[4:v\]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=PTS-STARTPTS\+0\.5\/TB\[caption0\];/)
   assert.match(script, /\[page0\]\[caption0\]overlay=x=10:y=20:eof_action=pass:format=yuv420:enable='between\(t,0\.5,1\.5\)'\[page1\]/)
   assert.match(script, /\[5:v\][^;]*\+2\/TB\[caption1\];\[page1\]\[caption1\]overlay=x=30:y=40:[^;]*'between\(t,2,3\.25\)'\[video0\]/)
   assert.ok(script.indexOf('[video0]') < script.indexOf('[click0]'))
-  assert.match(script, /\[3:a:0\]/)
+  // Looping overlays and audio in one graph can stall FFmpeg 9.
+  assert.doesNotMatch(script, /\[finalAudio\]/)
+  assert.match(audioScript, /\[3:a:0\]/)
 })
 
 test('shows a caption only while its line is spoken, at the nearest even pixel', async () => {
