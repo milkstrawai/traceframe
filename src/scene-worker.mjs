@@ -2,7 +2,7 @@
 // by its flow. A retake in a long-lived API process must see the edited files.
 import { parentPort, workerData } from 'node:worker_threads'
 import { publicMessage } from './diagnostics.mjs'
-import { record } from './record.mjs'
+import { recordCommand } from './record.mjs'
 
 // Name the scene in Traceframe's warnings, such as a choppy scroll. Traceframe writes each one whole, and other
 // output passes through unchanged.
@@ -13,7 +13,7 @@ process.stderr.write = (chunk, ...rest) => write.call(process.stderr, typeof chu
 const controller = new AbortController()
 parentPort.once('message', () => controller.abort())
 try {
-  const take = await record({
+  const take = await recordCommand({
     ...workerData.options,
     signal: controller.signal,
     onProgress: workerData.progress ? event => parentPort.postMessage({ event }) : undefined,

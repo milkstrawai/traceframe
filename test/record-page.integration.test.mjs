@@ -150,11 +150,93 @@ test('a helper click can zoom during export without changing the caller page', a
   })
 })
 
+test('an unawaited helper failure survives a later step, and caught failures stay caught', async () => {
+  await withPage(async ({ options }) => {
+    await assert.rejects(recordPage({ ...options, flow: async ({ press, wait }) => {
+      press('invalid')
+      await wait(1)
+      throw new Error('a later step hid the first error')
+    } }), { code: 'INVALID_FLOW' })
+    await recordPage({ ...options, flow: async ({ press }) => {
+      await assert.rejects(press('invalid'), { code: 'INVALID_FLOW' })
+    } })
+  })
+})
+
+test('a failed flow cancels a forgotten click before returning the caller page', async () => {
+  await withPage(async ({ page, options }) => {
+    const button = page.getByRole('button')
+    let pending
+    await assert.rejects(recordPage({ ...options, flow: ({ click, wait }) => {
+      pending = click(button, { duration: 0.4 })
+      wait(-1)
+    } }), { code: 'INVALID_FLOW' })
+    await assert.rejects(pending)
+    assert.equal(await button.textContent(), 'Save')
+  })
+})
+
+test('a forgotten async function can finish its nested actions on the caller page', async () => {
+  await withPage(async ({ page, options }) => {
+    const button = page.getByRole('button')
+    const result = await recordPage({ ...options, flow: ({ wait, click }) => {
+      async function prepare() { await wait(0.1) }
+      async function save() {
+        await prepare()
+        await click(button, { duration: 0.05, dwell: 0 })
+      }
+      save()
+    } })
+    assert.equal(result.clickCount, 1)
+    assert.equal(await button.textContent(), 'Saved')
+  })
+})
+
+test('a failed flow releases a press already sent before returning the caller page', async () => {
+  await withPage(async ({ page, options }) => {
+    const pressed = Promise.withResolvers()
+    const down = page.mouse.down.bind(page.mouse)
+    page.mouse.down = async options => {
+      await down(options)
+      pressed.resolve()
+      await new Promise(resolve => setTimeout(resolve, 250))
+    }
+    const button = page.getByRole('button')
+    await assert.rejects(recordPage({ ...options, flow: async ({ click }) => {
+      click(button, { duration: 0.05, dwell: 0 })
+      await pressed.promise
+      throw new Error('failed during press')
+    } }), /failed during press/)
+    assert.equal(await button.textContent(), 'Saved')
+  })
+})
+
+test('a failed flow releases shortcut modifiers before returning the caller page', async () => {
+  await withPage(async ({ page, options }) => {
+    const releasing = Promise.withResolvers()
+    const up = page.keyboard.up.bind(page.keyboard)
+    page.keyboard.up = async key => {
+      releasing.resolve()
+      await new Promise(resolve => setTimeout(resolve, 250))
+      await up(key)
+    }
+    await assert.rejects(recordPage({ ...options, flow: async ({ press }) => {
+      press('Control+k')
+      await releasing.promise
+      throw new Error('failed during shortcut')
+    } }), /failed during shortcut/)
+    await page.evaluate(() => { document.onkeydown = event => { document.title = String(event.ctrlKey) } })
+    await page.keyboard.press('x')
+    assert.equal(await page.title(), 'false')
+  })
+})
+
 test('later activity on the caller page leaves the finished take’s marks intact', async () => {
   await withPage(async ({ page, options }) => {
     const controller = new AbortController()
-    const result = await recordPage({ ...options, signal: controller.signal, flow: ({ mark }) => {
+    const result = await recordPage({ ...options, signal: controller.signal, flow: ({ mark, wait }) => {
       mark('ready')
+      wait(0.1)
       queueMicrotask(() => mark('after return'))
       page.once('framenavigated', () => mark('navigation'))
     } })
@@ -433,6 +515,21 @@ test('downscaled frames cannot hide a changed page viewport', { timeout: 30_000 
     })
     assert.equal(called, false)
     assert.equal(page.isClosed(), false)
+  })
+})
+
+test('a first picture in the size from before a resize does not fail the recording', { timeout: 30_000 }, async () => {
+  await withPage(async ({ page, options }) => {
+    const start = page.screencast.start.bind(page.screencast)
+    page.screencast.start = async (settings) => {
+      const first = Promise.withResolvers()
+      await start({ ...settings, size: { width: 160, height: 120 }, onFrame(frame) { first.resolve(); return settings.onFrame(frame) } })
+      await first.promise
+      await page.screencast.stop()
+      return start(settings)
+    }
+    await recordPage({ ...options, flow: ({ wait }) => wait(0.1) })
+    await checkVideo(options.output, viewport.width, viewport.height)
   })
 })
 

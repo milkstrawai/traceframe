@@ -328,6 +328,8 @@ Remove the virtual speaker with `pw-cli destroy traceframe-sound` when finished.
 
 `TraceframeError` has a `code` such as `READY_FAILED` or `FLOW_TARGET_OBSCURED`. Other errors thrown by the flow become `FLOW_FAILED`. In `record()` and `recordPage()`, `cause` holds the original exception. For a failed scene recording, use `code`, `message`, and any `diagnostics` returned by `recordScenes()`.
 
+The CLI and recorded scenes report an unhandled promise rejection during a take as `FLOW_FAILED`. For example, a forgotten Playwright event wait can reject when the browser closes. If a step already failed, Traceframe keeps that original error. Direct calls to `record()` and `recordPage()` leave process-wide rejection handling to your application.
+
 When available, `error.diagnostics` includes the following fields.
 
 | Field | Meaning |

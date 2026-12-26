@@ -2,14 +2,14 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 
-import { assertDecodes } from './helpers.mjs'
+import { assertDecodes, withTemporaryDirectory } from './helpers.mjs'
 
 const cli = fileURLToPath(new URL('../src/cli.mjs', import.meta.url))
 const exec = promisify(execFile)
@@ -123,6 +123,61 @@ test('CLI Ctrl-C keeps exit 130, interruption messages and partial capture witho
     assert.doesNotMatch(result.stderr, /FLOW_FAILED|Recording time:|Screenshot:/)
     assert.deepEqual(await readdir(runDirectory), ['capture.mkv'])
     await assertDecodes(join(runDirectory, 'capture.mkv'))
+  })
+})
+
+test('CLI cleans up after an unhandled rejection during a flow or browser shutdown', { timeout: 60_000 }, async () => {
+  for (const [forgotten, message] of [
+    ["page.locator('nav').click({ timeout: 100 })", 'locator.click: Timeout 100ms exceeded'],
+    ["page.waitForEvent('download')", 'page.waitForEvent: Target page'],
+  ]) {
+    await withFixture(`export default async ({ page, wait }) => {\n  ${forgotten}\n  await wait(0.5)\n}`, async ({ run, flow, directory }) => {
+      const temp = join(directory, 'temp')
+      await mkdir(temp)
+      const result = await withTemporaryDirectory(temp, () => run())
+      assert.equal(result.code, 1)
+      assert.equal(result.stdout, '')
+      assert.ok(result.stderr.startsWith(`traceframe: [FLOW_FAILED] Unhandled rejection in the flow. Check for a missing await: ${message}`), result.stderr)
+      assert.ok(result.stderr.includes(`  Flow: ${flow}:2:`))
+      assert.deepEqual(await readdir(temp), [])
+      assert.deepEqual((await readdir(directory)).sort(), ['flow.mjs', 'page.html', 'temp'])
+    })
+  }
+})
+
+test('CLI keeps diagnostics for an unhandled rejection and exits even with a running timer', { timeout: 30_000 }, async () => {
+  const source = `export default async ({ page, wait }) => {
+  setInterval(() => {}, 100)
+  page.locator('input').fill('secret', { timeout: 100 })
+  await wait(10)
+}`
+  await withFixture(source, async ({ run, runDirectory }) => {
+    const { code, stderr } = await run('--run-dir', runDirectory)
+    assert.equal(code, 1)
+    assert.match(stderr, /Check for a missing await/)
+    const saved = await readFile(join(runDirectory, 'failure.json'), 'utf8')
+    assert.doesNotMatch(stderr + saved, /secret/)
+    const failure = JSON.parse(saved)
+    assert.equal(failure.code, 'FLOW_FAILED')
+    assert.equal(failure.flowLocations[0].line, 3)
+    await assertDecodes(failure.capturePath)
+  })
+})
+
+test('CLI reports a failed step rather than the promise that step left waiting', { timeout: 30_000 }, async () => {
+  // As in the popup recipe: the click fails, so nothing awaits the event any more and closing the browser fails it.
+  const source = `export default async ({ page, click }) => {
+  await page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0"></div>') })
+  const opened = page.waitForEvent('popup')
+  await click(page.getByRole('button'), { duration: 0.05, dwell: 0 })
+  await opened
+}`
+  await withFixture(source, async ({ run, flow, runDirectory }) => {
+    const { code, stderr } = await run('--run-dir', runDirectory)
+    assert.equal(code, 1)
+    assert.match(stderr, /^traceframe: \[FLOW_TARGET_OBSCURED\]/)
+    assert.ok(stderr.includes(`  Flow: ${flow}:4:`))
+    assert.equal(JSON.parse(await readFile(join(runDirectory, 'failure.json'), 'utf8')).code, 'FLOW_TARGET_OBSCURED')
   })
 })
 

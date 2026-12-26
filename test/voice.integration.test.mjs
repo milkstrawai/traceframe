@@ -107,6 +107,38 @@ test('narration can frame a subject on an open page without automatic zoom or ca
   }
 })
 
+test('a failed click inside say() points to the click in the flow', async () => {
+  const flow = join(directory, 'covered-click.mjs')
+  await writeFile(flow, `export const voice = true
+export default async ({ page, say, click }) => {
+  await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<div style="position:fixed;inset:0"></div>'))
+  await say('Save it now.', async () => {
+    await click(page.getByRole('button'), { duration: 0.05, dwell: 0 })
+  })
+}`)
+  await assert.rejects(record({ flow, url: pathToFileURL(join(directory, 'page.html')).href,
+    output: join(directory, 'covered-click.mp4'), preset: 'draft', viewportWidth: viewport.width, viewportHeight: viewport.height }), error => {
+    assert.equal(error.code, 'FLOW_TARGET_OBSCURED')
+    assert.equal(error.diagnostics.flowLocations[0].line, 5)
+    return true
+  })
+})
+
+test('a final say() without await finishes its page switch and speech before the camera stops', async () => {
+  const flow = join(directory, 'last-line.mjs')
+  await writeFile(flow, `export const voice = { captions: false }
+export default async ({ page, say, switchPage }) => {
+  const next = await page.context().newPage()
+  await next.setContent('<body style="background:black">Done</body>')
+  say('All done.', { during: () => switchPage(next) })
+}`)
+  const summary = await record({ flow, url: pathToFileURL(join(directory, 'page.html')).href,
+    output: join(directory, 'last-line.mp4'), preset: 'draft', viewportWidth: 320, viewportHeight: 240, postRoll: 0 })
+  assert.equal(summary.audio, true)
+  assert.equal(summary.lineCount, 1)
+  assert.ok(summary.lines[0].end <= summary.duration)
+})
+
 test('mixes the narration over audio, which is turned down while a line is spoken', async () => {
   // A low hum, below the voice, so its level can be read under the speech, and loud enough to be turned down under
   // every line. Like a recorder running alongside the take, it lasts as long as the take, however slow the machine.

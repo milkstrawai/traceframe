@@ -1596,6 +1596,78 @@ for (const nested of [false, true]) {
   })
 }
 
+for (const [action, lookups] of [['click', [1, 2]], ['hover', [1]], ['scroll', [1, 2, 3]]]) {
+  test(`${action} finds its target again after navigation`, { timeout: 30_000 }, async () => {
+    for (const lookup of lookups) {
+      await withPage('<button style="margin:100px">Old</button>', async ({ page, api, trace }) => {
+        const button = page.locator('button')
+        const find = button.elementHandle.bind(button)
+        const navigate = () => page.goto('data:text/html,<button style="margin:140px" onpointerenter="this.dataset.entered=1" onclick="this.textContent++">0</button>')
+        let count = 0
+        button.elementHandle = async options => {
+          const element = await find(options)
+          if (++count === lookup) {
+            // Exercise both a stale handle and a page that changes just after measuring.
+            if (action === 'hover') {
+              const measure = element.boundingBox.bind(element)
+              element.boundingBox = async () => { const box = await measure(); await navigate(); return box }
+            } else await navigate()
+          }
+          return element
+        }
+        await api[action](button, action === 'scroll' ? undefined : { duration: 0.05, dwell: 0 })
+        assert.equal(await button.textContent(), action === 'click' ? '1' : '0')
+        assert.equal(trace.clicks.length, action === 'click' ? 1 : 0)
+        if (action === 'hover') assert.equal(await button.getAttribute('data-entered'), '1')
+      })
+    }
+  })
+}
+
+for (const change of ['navigation', 'replacement']) {
+  test(`hover re-aims after ${change} during pointer travel`, async () => {
+    await withPage('<button style="margin:100px">Old</button>', async ({ page, api }) => {
+      const move = page.mouse.move.bind(page.mouse)
+      page.mouse.move = async (x, y) => {
+        page.mouse.move = move
+        const next = '<button style="margin:200px" onpointerenter="this.textContent=1">New</button>'
+        if (change === 'navigation') await page.goto('data:text/html,' + next)
+        else await page.setContent(next)
+        return move(x, y)
+      }
+      await api.hover(page.locator('button'), { duration: 0.05 })
+      assert.equal(await page.locator('button').textContent(), '1')
+    })
+  })
+}
+
+test('a late navigation during hit testing cannot redirect the click', async () => {
+  const original = '<button id="save" style="position:absolute;top:80px;left:80px">Save</button>'
+  await withPage(original, async ({ page, api, trace }) => {
+    const save = page.locator('#save')
+    const find = save.elementHandle.bind(save)
+    let count = 0
+    save.elementHandle = async options => {
+      const element = await find(options)
+      if (++count === 2) {
+        const ownerFrame = element.ownerFrame.bind(element)
+        element.ownerFrame = async () => {
+          const frame = await ownerFrame()
+          const next = original.replace('id="save"', 'onclick="document.title=1"')
+            + '<button id="save" style="margin:200px" onclick="this.textContent++">0</button>'
+          await page.goto('data:text/html,' + encodeURIComponent(next))
+          return frame
+        }
+      }
+      return element
+    }
+    await api.click(save, { duration: 0.05, dwell: 0 })
+    assert.equal(await page.title(), '')
+    assert.equal(await save.textContent(), '1')
+    assert.equal(trace.clicks.length, 1)
+  })
+})
+
 test('re-aims once at a moving control before pressing and never double-submits', async () => {
   for (const shifts of [1, 2]) {
     await withPage('<button style="position:absolute;left:100px;top:100px">Submit</button>', async ({ page, api, trace }) => {

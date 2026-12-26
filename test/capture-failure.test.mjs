@@ -64,6 +64,20 @@ for (const scenario of ['flow fails', 'caller cancels', 'writer fails']) {
   })
 }
 
+test('a delayed picture from before the initial resize is discarded', async t => {
+  const directory = await fs.mkdtemp(join(tmpdir(), 'traceframe-resize-'))
+  t.after(() => fs.rm(directory, { recursive: true, force: true }))
+  const page = stubPage({ async start({ onFrame }) {
+    const first = frame()
+    await onFrame(first)
+    await onFrame({ ...frame(jpeg16x12, 16, 12), timestamp: first.timestamp - 1 })
+  } })
+  const capture = await captureFlow({ directory, page, config,
+    flow: { initialPointer: { x: 0, y: 0 }, run() {} },
+  })
+  assert.equal(capture.pictures.length, 1)
+})
+
 test('a frame size change stops the recording at once instead of truncating the export', async () => {
   const directory = await fs.mkdtemp(join(tmpdir(), 'traceframe-resize-'))
   let onFrame
@@ -162,6 +176,7 @@ for (const stage of ['launch', 'page creation']) {
   test(`cancellation during the browser ${stage} closes it before navigation`, async (t) => {
     const controller = new AbortController(), reason = new Error(`stop during ${stage}`), calls = []
     const browser = {
+      async newContext() { return this },
       async newPage() { calls.push('newPage'); controller.abort(reason); return { on() {}, off() {}, async goto() { calls.push('goto') } } },
       async close() { calls.push('close') },
     }
@@ -178,7 +193,7 @@ test('a voice that fails while the page gets ready stops the take before capture
     async goto() { calls.push('goto'); await new Promise(() => {}) },
     screencast: { async start() { calls.push('screencast') } },
   }
-  t.mock.method(chromium, 'launch', async () => ({ async newPage() { return page }, async close() { calls.push('close') } }))
+  t.mock.method(chromium, 'launch', async () => ({ async newContext() { return this }, async newPage() { return page }, async close() { calls.push('close') } }))
   const voice = new Promise((resolve, reject) => setTimeout(() => reject(failure), 50))
   await assert.rejects(captureFlow({ directory: tmpdir(), voice, config: { ...config, gpu: 'off', readyTimeout: 30 }, flow: {} }), error => error === failure)
   assert.deepEqual(calls, ['goto', 'close'])
