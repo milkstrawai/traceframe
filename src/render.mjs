@@ -26,19 +26,20 @@ const OVERLAY_COLORS = 'out_color_matrix=bt709:out_range=tv'
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
 export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, signal, audio, narration, captions = [], zooms, hiddenFlashes }) {
   const { fps } = config.video
-  const { filter: filterPath, clicks: clickPath } = runFiles(directory)
+  const { filter: filterPath, audioFilter: audioFilterPath, clicks: clickPath } = runFiles(directory)
   const soundEnd = config.clickVolume ? await writeClicks(clickPath, trace) : 0
   const clickVolume = soundEnd ? config.clickVolume : 0
   const outputDuration = Math.max(1 / fps, trace.end + config.postRoll, soundEnd, ...trace.clicks.map((click) => click.at + CLICK.duration))
   if (audio && audio.offset >= outputDuration) {
     throw new TraceframeError(`Audio offset ${audio.offset} seconds starts at or after the video's end (${number(outputDuration)} seconds). Reduce its offset.`, { code: 'AUDIO_OUTSIDE_VIDEO' })
   }
-  const hasAudio = Boolean(audio || narration || clickVolume)
   const duck = audio && narration ? await duckUnderVoice(audio, narration, signal) : []
   const fades = config.hideIdleCursor ? cursorFades(trace, narration?.spoken ?? [], outputDuration, zooms) : []
-  const { captureGraph, script, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms, hiddenFlashes,
+  const { captureGraph, script, audioScript, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms, hiddenFlashes,
     adaptiveCursor: config.adaptiveCursor, fades, clickVolume, overlayEofAction: ffmpeg.overlayEofAction })
+  const hasAudio = Boolean(audioScript)
   await writeFile(filterPath, script)
+  if (hasAudio) await writeFile(audioFilterPath, audioScript)
   const outputTemp = join(dirname(config.output), `.traceframe-${randomUUID()}.tmp.mp4`)
   const inputs = {
     capture: captureGraph ? ['-f', 'lavfi', '-i', captureGraph] : ['-i', rawPath],
@@ -53,6 +54,8 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
     '-y', '-hide_banner', '-loglevel', 'error',
     ...inputNames.flatMap(name => inputs[name]),
     ffmpeg.filterComplexFileOption, filterPath,
+    // FFmpeg 9 can stall when looping overlays and audio share a filter graph.
+    ...(hasAudio ? [ffmpeg.filterComplexFileOption, audioFilterPath] : []),
     '-map', '[final]',
   ]
   if (hasAudio) args.push('-map', '[finalAudio]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2')
@@ -172,8 +175,8 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   const camera = i => i < fixed.length ? `camera${i}` : 'final'
   filters.push(`[cursorVideo${moves.length}]${zooms.length ? zoomFilter(zooms, fps) : finish}[${camera(0)}]`)
   fixed.forEach((filter, i) => filters.push(`[${camera(i)}]${filter}[${camera(i + 1)}]`))
-  if (audio || narration || clickVolume) filters.push(...audioFilters(input, audio, narration, duck, clickVolume))
-  return { captureGraph, script: filters.join(';'), inputNames }
+  const audioScript = audio || narration || clickVolume ? audioFilters(input, audio, narration, duck, clickVolume).join(';') : undefined
+  return { captureGraph, script: filters.join(';'), audioScript, inputNames }
 }
 
 // The filter graph and the movie filter each consume one level of FFmpeg quoting.

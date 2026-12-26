@@ -158,7 +158,7 @@ test('static audio errors reject before a caller-page flow and preserve the prev
       for (const input of [join(directory, 'missing.wav'), directory, rawPath]) {
         await assert.rejects(recordPage({ page, output, audio: { path: input }, flow: () => { called = true } }), { code: 'AUDIO_INVALID' })
       }
-      for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'failure.png', 'failure.json', 'narration.wav', 'clicks.pcm']) {
+      for (const name of ['capture.mkv', 'capture.webm', 'render.filter', 'audio.filter', 'failure.png', 'failure.json', 'narration.wav', 'clicks.pcm']) {
         const input = join(directory, name)
         await copyFile(path, input)
         await assert.rejects(recordPage({ page, output, runDirectory: directory, audio: { path: input }, flow: () => { called = true } }), { code: 'INVALID_CONFIG' })
@@ -384,12 +384,13 @@ test('click sound alone adds an AAC track only for helper presses', async () => 
       await page.setContent('<button>Save</button>')
       const target = page.getByRole('button')
       const options = { page, output: join(directory, 'out.mp4'), clickSound: true, postRoll: 0.1 }
-      const quiet = await recordPage({ ...options, flow: async ({ hover }) => {
+      const quiet = await recordPage({ ...options, runDirectory: join(directory, 'quiet'), flow: async ({ hover }) => {
         await hover(target)
         await page.keyboard.type('demo')
         await page.keyboard.press('Escape')
       } })
       assert.equal(quiet.audio, undefined)
+      assert.equal((await readdir(quiet.runDirectory)).includes('audio.filter'), false)
       const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv', quiet.output])
       assert.equal(stdout, '')
       const take = await recordPage({ ...options, flow: async ({ click }) => click(target) })
@@ -397,7 +398,8 @@ test('click sound alone adds an AAC track only for helper presses', async () => 
       const { samples } = await inspect(take.output)
       assert.ok(rms(samples, 0, 0, take.duration) > 0.001)
 
-      const keys = await recordPage({ ...options, runDirectory: directory, postRoll: 0, flow: async ({ press, wait }) => {
+      // This take reproduced the FFmpeg 9 freeze. Abort the encoder if it stalls again.
+      const keys = await recordPage({ ...options, runDirectory: directory, postRoll: 0, signal: AbortSignal.timeout(30_000), flow: async ({ press, wait }) => {
         await wait(0.2)
         await press('Control+k')
         await wait(0.4)
@@ -405,6 +407,7 @@ test('click sound alone adds an AAC track only for helper presses', async () => 
       } })
       assert.equal(keys.audio, true)
       assert.equal(keys.clickCount, 0)
+      assert.match(await readFile(join(directory, 'audio.filter'), 'utf8'), /\[finalAudio\]/)
       // The final key sound extends the take. Keep its badge visible too.
       const last = await runCommand('ffmpeg', ['-v', 'error', '-ss', String(keys.duration - 0.08), '-i', keys.output,
         '-vf', 'crop=320:100:0:140', '-frames:v', '1', '-pix_fmt', 'gray', '-f', 'rawvideo', '-'], { encoding: 'buffer' })

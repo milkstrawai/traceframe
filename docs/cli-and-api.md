@@ -76,7 +76,8 @@ By default Traceframe removes temporary files when the take ends. To keep them, 
 | File | When available |
 | --- | --- |
 | `capture.mkv` | Raw frames including loading flashes, before overlays. Can be incomplete after interruption. |
-| `render.filter` | FFmpeg filter instructions for export. |
+| `render.filter` | FFmpeg filters for video and overlays. |
+| `audio.filter` | FFmpeg filters for the audio mix, when the take includes sound. |
 | `narration.wav` | Synthesized voice track. |
 | `clicks.pcm` | Mouse and keyboard sounds before volume adjustment, when used. Signed 16-bit little-endian mono at 48 kHz. |
 | `caption-<n>.png`, `silent-caption-<n>.png` | Burned-in caption images for spoken and silent lines. |
