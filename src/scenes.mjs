@@ -7,8 +7,8 @@ import { Worker } from 'node:worker_threads'
 
 import { launchDrawingBrowser } from './browser.mjs'
 import { raceAbort } from './deadline.mjs'
-import { savedTake } from './take.mjs'
-import { encoderOptions } from './config.mjs'
+import { readJson, savedTake } from './take.mjs'
+import { AUDIO_OPTIONS, checkOptions, encoderOptions, RECORD_OPTIONS } from './config.mjs'
 import { STEREO, checkVideo, probeVideo, runCommand, runEncoder, verifyVideo, x264Args } from './ffmpeg.mjs'
 import { TraceframeError } from './errors.mjs'
 
@@ -19,18 +19,23 @@ const EARLIER_ENCODING = { crf: 18, encoderPreset: 'fast' }
 // H.264 numbers the places a chroma sample can sit in this order.
 const CHROMA_LOCATIONS = ['left', 'center', 'topleft', 'top', 'bottomleft', 'bottom']
 
-async function json(path) {
-  return JSON.parse(await readFile(path, 'utf8'))
-}
-
 // A scene manifest is local to its project. Immutable take paths let an interrupted retake
 // leave the previous selection usable, including for another assembly already reading it.
 export async function recordScenes(options = {}) {
   try {
+    checkOptions(options, ['manifest', 'output', 'retake', 'signal', 'onProgress'], 'recordScenes() options', check)
     return await runScenes(options)
   } catch (error) {
-    options.signal?.throwIfAborted()
+    options?.signal?.throwIfAborted()
     throw error
+  }
+}
+
+function checkRecording(settings, where) {
+  checkOptions(settings, RECORD_OPTIONS, where, check)
+  if (settings.audio !== undefined) {
+    checkOptions(settings.audio, AUDIO_OPTIONS, `${where}.audio`, check)
+    check(typeof settings.audio.path === 'string' && settings.audio.path.length, `${where}.audio needs a file path.`)
   }
 }
 
@@ -38,21 +43,34 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
   signal?.throwIfAborted()
   check(typeof manifest === 'string' && manifest.length, 'A scene manifest path is required.')
   const root = dirname(resolve(manifest))
-  const project = await json(manifest)
+  const project = await readJson(manifest)
+  checkOptions(project, ['directory', 'output', 'defaults', 'scenes'], manifest, check)
+  if (project.defaults !== undefined) checkRecording(project.defaults, `${manifest} defaults`)
   const scenes = project.scenes
-  check(Array.isArray(scenes) && scenes.length, 'A scene manifest needs an ordered scenes array.')
+  check(Array.isArray(scenes) && scenes.length, `${manifest} needs an ordered scenes array.`)
   const ids = new Set()
-  for (const scene of scenes) {
-    check(typeof scene.id === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(scene.id) && !ids.has(scene.id), 'Scene IDs must be unique lowercase names using letters, digits, hyphens or underscores.')
+  // Check the whole manifest before opening the first take, even if it will come from cache.
+  for (const [index, scene] of scenes.entries()) {
+    const where = `${manifest} scene ${typeof scene?.id === 'string' ? scene.id : index + 1}`
+    checkOptions(scene, ['id', 'title', 'record', 'take', 'card', 'cuts', 'endHold'], where, check)
+    check(typeof scene.id === 'string' && /^[a-z0-9][a-z0-9_-]*$/.test(scene.id) && !ids.has(scene.id),
+      `${manifest} scene ${index + 1} needs a unique lowercase ID using letters, digits, hyphens or underscores.`)
     ids.add(scene.id)
-    check(typeof scene.title === 'string' && scene.title.trim() && !/[\r\n\0]/.test(scene.title), 'Each scene needs a single-line title.')
-    check(Boolean(scene.take) !== Boolean(scene.record), 'Each scene needs either a recording configuration or a saved take summary.')
-    checkEdits(scene)
+    check(typeof scene.title === 'string' && scene.title.trim() && !/[\r\n\0]/.test(scene.title), `${where} needs a single-line title.`)
+    check(Boolean(scene.take) !== Boolean(scene.record), `${where} needs either a recording configuration or a saved take summary.`)
+    if (scene.record) {
+      checkRecording(scene.record, `${where} record`)
+      const { flow, url } = { ...project.defaults, ...scene.record }
+      check(typeof flow === 'string' && flow.trim() && typeof url === 'string' && url.trim(), `${where} needs a flow path and URL.`)
+    } else {
+      check(typeof scene.take === 'string' && scene.take.trim(), `${where} needs a path to a saved take summary.`)
+    }
+    checkEdits(scene, where)
     if (scene.card) {
-      check(typeof scene.card === 'object' && !Array.isArray(scene.card) && Object.keys(scene.card).every(key => ['duration', 'background'].includes(key))
-        && ['black', 'white'].includes(scene.card.background ?? 'black')
+      checkOptions(scene.card, ['duration', 'background'], `${where} card`, check)
+      check(['black', 'white'].includes(scene.card.background ?? 'black')
         && (scene.card.duration === undefined || (Number.isFinite(scene.card.duration) && scene.card.duration > 0)),
-        'A title card must be an object with only a black or white background and a positive duration in seconds, each optional.')
+        `${where} card must have a black or white background and a positive duration in seconds, each optional.`)
     }
   }
   check(Array.isArray(retake) && retake.every(id => scenes.some(s => s.id === id && s.record)), 'Each retake must name a recordable scene.')
@@ -72,10 +90,12 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     const encoder = encoderOptions({ ...settings, crf: take.crf ?? settings.crf ?? EARLIER_ENCODING.crf,
       encoderPreset: take.encoderPreset ?? settings.encoderPreset ?? EARLIER_ENCODING.encoderPreset })
     check(resolve(take.output) !== output && (!destination || await realpath(take.output) !== destination), 'The assembled output must have a different path from each source take.')
-    check(take.width > 0 && take.height > 0 && [30, 60].includes(take.fps) && take.duration > 0, 'Expected a Traceframe MP4 and recording summary.')
+    check(take.width > 0 && take.height > 0 && [30, 60].includes(take.fps) && take.duration > 0,
+      `Scene "${scene.id}" needs a recording summary with dimensions, FPS and duration. Check ${scene.take ? resolve(root, scene.take) : take.output}.`)
     if (selected.length) {
       const first = selected[0].take
-      check(take.width === first.width && take.height === first.height && take.fps === first.fps, 'Scene dimensions and frame rates must match.')
+      check(take.width === first.width && take.height === first.height && take.fps === first.fps,
+        `Scene "${scene.id}" must match the dimensions and frame rate of "${scenes[0].id}".`)
     }
     if (!mediaByPath.has(take.output)) mediaByPath.set(take.output, await probeVideo(take.output, signal))
     checkVideo(mediaByPath.get(take.output), take, take.audio)
@@ -87,7 +107,6 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
 
   async function selectTake(scene, settings) {
     const options = { ...settings }
-    check(typeof options.flow === 'string' && typeof options.url === 'string', 'A recorded scene needs a flow path and URL.')
     options.flow = resolve(root, options.flow)
     if (isAbsolute(options.url) || !/^[a-z][\w+.-]*:/i.test(options.url)) options.url = pathToFileURL(resolve(root, options.url)).href
     for (const key of ['browser', 'storageState']) if (options[key]) options[key] = resolve(root, options[key])
@@ -101,8 +120,8 @@ async function runScenes({ manifest, output, retake = [], signal, onProgress }) 
     const pointer = join(cache, 'scene-' + scene.id + '.json')
     if (!retake.includes(scene.id)) {
       try {
-        const saved = await json(pointer)
-        if (saved.digest === digest) {
+        const saved = await readJson(pointer)
+        if (saved?.digest === digest && typeof saved.summary === 'string') {
           const take = await savedTake(join(cache, saved.summary))
           onProgress?.({ phase: 'reuse', scene: scene.id })
           return take
@@ -154,7 +173,7 @@ async function recordScene(id, options, signal, onProgress) {
           try { onProgress(event) } catch (error) { callbackError = error; abort() }
         } else if (signal?.aborted) reject(signal.reason)
         else if (callbackError) reject(callbackError)
-        else if (failure) reject(Object.assign(new TraceframeError(failure.message, { code: failure.code }), { diagnostics: failure.diagnostics }))
+        else if (failure) reject(Object.assign(new TraceframeError(`Scene "${id}": ${failure.message}`, { code: failure.code }), { diagnostics: failure.diagnostics }))
         else resolve(take)
       })
     })

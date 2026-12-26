@@ -1,8 +1,26 @@
 import { access, readFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, resolve, win32 } from 'node:path'
 
+import { TraceframeError } from './errors.mjs'
+
+// A recording that fails leaves an empty file where its summary was redirected, so say which file is broken.
+export async function readJson(path) {
+  const contents = await readFile(path, 'utf8')
+  try {
+    return JSON.parse(contents)
+  } catch (cause) {
+    // V8 can include part of the input in the error. Keep only the location.
+    const location = cause.message.match(/\((line \d+ column \d+)\)$/)?.[1]
+    const problem = contents.trim() ? 'is not valid JSON' : 'is empty'
+    throw new TraceframeError(`${path} ${problem}${location ? ' at ' + location : ''}.`, { code: 'INVALID_FILE' })
+  }
+}
+
 export async function savedTake(path) {
-  const take = JSON.parse(await readFile(path, 'utf8'))
+  const take = await readJson(path)
+  if (typeof take?.output !== 'string' || !take.output.trim()) {
+    throw new TraceframeError(`${path} is not a recording summary. It names no output video.`, { code: 'INVALID_FILE' })
+  }
   take.output = await savedVideo(path, take.output)
   return take
 }

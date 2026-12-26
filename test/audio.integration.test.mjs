@@ -250,7 +250,8 @@ test('an audio supplier uses the first-frame clock, runs after capture, and pres
           const generated = join(directory, 'recorded.wav')
           await writeFile(generated, await readFile(path))
           supplied = true
-          return { path: generated, offset: (eventAt - startedAt) / 1000 }
+          // A supplier can include metadata from its own recorder alongside the file and offset.
+          return { path: generated, offset: (eventAt - startedAt) / 1000, startedAt }
         },
       })
       assert.equal(supplied, true)

@@ -1,6 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
+import { recordScenes, reviewTake } from '../src/index.mjs'
 import { flashes } from '../src/review.mjs'
 
 // Frames at 30 FPS from runs of [share, frame count].
@@ -34,4 +38,18 @@ test('finds a flash of 2 frames to a second, much whiter than the frame before i
 test('finds a flash inside a longer change', () => {
   // The page turns half white for two seconds, and flashes fully white within it.
   assert.deepEqual(flashes(frames([0, 30], [50, 60], [100, 6], [50, 30]), 30), [[3, 3.2]])
+})
+
+test('a summary or manifest that cannot be read is named in the error', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-json-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const path = join(directory, 'take.json')
+  for (const [text, problem] of [['', /is empty/], ['null', /names no output video/], ['{"a":1,}', /line 1 column 8/]]) {
+    await writeFile(path, text)
+    await assert.rejects(reviewTake({ summary: path }), error => error.message.startsWith(path) && problem.test(error.message) && error.code === 'INVALID_FILE')
+  }
+  await writeFile(path, 'line 98 column 98')
+  await assert.rejects(recordScenes({ manifest: path }), { code: 'INVALID_FILE', message: path + ' is not valid JSON.' })
+  await writeFile(path, 'null')
+  await assert.rejects(recordScenes({ manifest: path }), { code: 'INVALID_SCENE', message: path + ' must be an object.' })
 })

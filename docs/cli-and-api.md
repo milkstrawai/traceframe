@@ -21,6 +21,8 @@ Use `-h` or `--help` for usage and defaults, and `-v` or `--version` for the pac
 
 CLI paths and paths passed to `record()` resolve from the working directory. For `scenes`, put recording options in the [manifest](#scenes) using their JavaScript names.
 
+Unknown option names fail before capture. Traceframe checks **every scene** before recording or reusing the first take. Keep your own metadata separate from the options and manifest.
+
 | CLI | JavaScript | Meaning |
 | --- | --- | --- |
 | `--url <url>` | `url` | Required. Initial page URL. Use a `file://` URL for a local file. |
@@ -327,6 +329,8 @@ Remove the virtual speaker with `pw-cli destroy traceframe-sound` when finished.
 </details>
 
 ## Errors and cancellation
+
+An unknown option reports its name and where it appeared. In a manifest, look for the file and the affected scene or `defaults`. An empty or malformed JSON file reports `INVALID_FILE` with its path. An empty summary usually means the recording failed, so read that error first.
 
 `TraceframeError` has a `code` such as `READY_FAILED` or `FLOW_TARGET_OBSCURED`. Other errors thrown by the flow become `FLOW_FAILED`. In `record()` and `recordPage()`, `cause` holds the original exception. For a failed scene recording, use `code`, `message`, and any `diagnostics` returned by `recordScenes()`.
 

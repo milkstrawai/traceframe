@@ -28,6 +28,37 @@ async function assertTones(path, tones) {
   }
 }
 
+test('checks option names across the manifest before opening the first take', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-options-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const manifest = join(dir, 'scenes.json')
+  await assert.rejects(recordScenes({ manifest, retkae: [] }), { code: 'INVALID_SCENE', message: /retkae.*recordScenes/ })
+  const signal = AbortSignal.abort(new Error('cancelled'))
+  await assert.rejects(recordScenes({ manifest, retkae: [], signal }), error => error === signal.reason)
+  const first = { id: 'one', title: 'One', take: 'never-opened.json' }
+  const second = { id: 'two', title: 'Two', record: { url: 'index.html', flow: 'flow.mjs' } }
+  for (const [root, scene, problem] of [
+    [{ default: {} }, {}, /"default"/],
+    [{ defaults: { viewportWidht: 300 } }, {}, /"viewportWidht".*defaults/],
+    [{}, { endHlod: 2 }, /"endHlod".*scene two/],
+    [{}, { endHold: -1 }, /scene two endHold/],
+    [{}, { cuts: [1, 2] }, /scene two cuts/],
+    [{}, { title: '' }, /scene two.*title/],
+    [{}, { record: { flow: 'flow.mjs' } }, /scene two.*URL/],
+    [{}, { card: { durration: 2 } }, /"durration".*scene two card/],
+    [{}, { record: { autozoom: true } }, /"autozoom".*scene two record/],
+    [{}, { record: { audio: { path: 'sound.wav', ofset: 1 } } }, /"ofset".*scene two record.audio/],
+  ]) {
+    await writeFile(manifest, JSON.stringify({ ...root, scenes: [first, { ...second, ...scene }] }))
+    await assert.rejects(recordScenes({ manifest }), error => {
+      assert.equal(error.code, 'INVALID_SCENE')
+      assert.ok(error.message.includes(manifest))
+      assert.match(error.message, problem)
+      return true
+    })
+  }
+})
+
 test('retakes one chapter, preserves two recordings, and rebuilds title, audio and chapter times', { timeout: 90_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), 'traceframe scene-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
@@ -75,10 +106,10 @@ test('retakes one chapter, preserves two recordings, and rebuilds title, audio a
   await assert.rejects(run(['two']))
   assert.deepEqual(await readFile(second.output), master)
   scenes[1].record.url = join(dir, 'demo.html')
-  for (const card of [{ duration: 0 }, { durration: 2 }, 2, 'white', [1]]) {
+  for (const card of [{ duration: 0 }, 2, 'white', [1]]) {
     scenes[2].card = card
     await writeFile(manifest, JSON.stringify(project))
-    await assert.rejects(run(), { code: 'INVALID_SCENE', message: /must be an object/ }, JSON.stringify(card))
+    await assert.rejects(run(), { code: 'INVALID_SCENE', message: /scene three card/ }, JSON.stringify(card))
   }
   scenes[2].card = { background: 'black' }
   await writeFile(manifest, JSON.stringify(project))
@@ -190,7 +221,7 @@ test('a scene reports a promise its flow did not await and removes its temporary
     scenes: [{ id: 'one', title: 'One', record: { url: 'data:text/html,Page', flow: 'flow.mjs' } }] }))
   await withTemporaryDirectory(temp, () => assert.rejects(recordScenes({ manifest }), error => {
     assert.equal(error.code, 'FLOW_FAILED')
-    assert.match(error.message, /missing await: page\.waitForEvent/)
+    assert.match(error.message, /^Scene "one": .*missing await: page\.waitForEvent/)
     assert.equal(error.diagnostics.flowLocations[0].file, flow)
     return true
   }))
@@ -231,7 +262,7 @@ test('cuts named waits on frame boundaries and holds the last kept picture', asy
   assert.deepEqual(await readFile(input), original)
   scene.cuts = [[2.2, 2.4]]
   await writeFile(manifest, JSON.stringify({ scenes: [scene] }))
-  await assert.rejects(recordScenes({ manifest }), /splits a narration line/)
+  await assert.rejects(recordScenes({ manifest }), /Scene "demo".*splits a narration line/)
 })
 
 test('a cut copies whole groups of pictures from the take and encodes only the frames next to it', async t => {

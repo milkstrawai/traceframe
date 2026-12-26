@@ -136,7 +136,8 @@ async function main() {
   const parsed = parseCommand(args)
   if (parsed.help) return process.stdout.write(HELP)
   if (parsed.version) return process.stdout.write(`${VERSION}\n`)
-  const summary = await recordCommand({ ...parsed.options, onProgress: parsed.options.progress ? showProgress : undefined, signal: interruption.signal })
+  const { progress, ...options } = parsed.options
+  const summary = await recordCommand({ ...options, onProgress: progress ? showProgress : undefined, signal: interruption.signal })
   process.stdout.write(`${JSON.stringify(summary)}\n`)
 }
 

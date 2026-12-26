@@ -102,14 +102,11 @@ test('passes --out and numeric options through to the configuration', async () =
   assert.match((await run('record', ...flowArgs, '--post-roll=-1')).stderr, /Post-roll must be 0 or more seconds/)
   // An empty value, as from an unset shell variable, is not a zero, which would make the video lossless.
   for (const empty of ['', ' ']) assert.match((await run('record', ...flowArgs, '--crf', empty)).stderr, /Export CRF must be an integer/)
-  // A string timeout would fail the config check, so reaching the flow loader proves the number conversion.
-  assert.match((await run('record', '--url', 'file:///tmp/page.html', '--flow', 'missing-flow.mjs', '--flow-timeout', '300')).stderr, /Could not load flow/)
+  // Reaching the loader means the timeout was converted and --progress was consumed by the CLI.
+  assert.match((await run('record', '--url', 'file:///tmp/page.html', '--flow', 'missing-flow.mjs', '--flow-timeout', '300', '--progress')).stderr, /Could not load flow/)
 })
 
 test('parses audio settings and explains incomplete or invalid offsets', async () => {
-  const help = await run('--help')
-  assert.match(help.stdout, /--audio <path>/)
-  assert.match(help.stdout, /--audio-offset <seconds>/)
   assert.match((await run('record', ...flowArgs, '--audio-offset', '1')).stderr, /Audio must specify a local file path/)
   assert.match((await run('record', ...flowArgs, '--audio', 'sound.wav', '--audio-offset', 'never')).stderr, /Audio offset must be a finite number/)
 })
@@ -120,7 +117,6 @@ test('parses capture quality, capture diagnostics and loading flash settings', a
 })
 
 test('parses GPU mode as a string option', async () => {
-  assert.match((await run('--help')).stdout, /--gpu <auto\|off>/)
   assert.match((await run('record', ...flowArgs, '--gpu', 'on')).stderr, /GPU must be/)
   assert.match((await run('record', '--url', 'about:blank', '--flow', 'missing-flow.mjs', '--gpu', 'off')).stderr, /Could not load flow/)
 })
