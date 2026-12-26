@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { launchDrawingBrowser } from './browser.mjs'
 import { raceAbort } from './deadline.mjs'
+import { describeLocator } from './diagnostics.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
 import { changedArea } from './page-changes.mjs'
@@ -127,13 +128,21 @@ function overlapArea(a, b) {
   return width * height
 }
 
-export async function captionSubject(locator, signal, checkPage) {
+export async function subjectBox(locator, option, signal, checkPage) {
   if (locator === undefined) return undefined
-  if (typeof locator?.boundingBox !== 'function') throw new TraceframeError('Caption avoid must be a locator.', { code: 'INVALID_FLOW' })
+  if (typeof locator?.boundingBox !== 'function') throw new TraceframeError(`${option} must be a locator.`, { code: 'INVALID_FLOW' })
   checkPage?.(locator)
-  const box = await locator.boundingBox({ signal })
-  if (!box) throw new TraceframeError('The result to keep clear of the caption must be visible.', { code: 'FLOW_TARGET_MISSING' })
-  return box
+  let cause
+  try {
+    // Let Playwright wait for a result that appears shortly after the preceding action.
+    const box = await locator.boundingBox({ signal })
+    if (box) return box
+  } catch (error) {
+    if (error?.name !== 'TimeoutError') throw error
+    cause = error
+  }
+  throw new TraceframeError(`${option} needs a visible element. Wait for ${describeLocator(locator)} before this line starts or use ${option} on a later line.`,
+    { code: 'FLOW_TARGET_MISSING', cause })
 }
 
 // `changes(intervals)` gives where the page changed for each, as pageChanges does (page-changes.mjs).

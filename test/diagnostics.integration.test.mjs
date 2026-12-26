@@ -46,6 +46,27 @@ async function checkArtifacts(error, options) {
   await assert.rejects(readFile(options.output), { code: 'ENOENT' })
 }
 
+test('hidden and missing caption subjects identify the element and the line in the flow', async () => {
+  await withFixture(`export default async ({ page, caption }) => {
+  await page.locator('button').evaluate(button => { button.hidden = true })
+  await caption('Saved.', { avoid: page.locator('button') })
+}`, async ({ options }) => {
+    const error = await failure(options)
+    assert.equal(error.code, 'FLOW_TARGET_MISSING')
+    assert.match(error.message, /avoid.*button.*before this line/)
+    assert.ok(error.diagnostics.flowLocations.some(({ file, line }) => file === options.flow && line === 3))
+  })
+  await withFixture(`export default async ({ page, caption }) => {
+  page.setDefaultTimeout(300)
+  await caption('Saved.', { avoid: page.locator('#result') })
+}`, async ({ options }) => {
+    const error = await failure(options)
+    assert.equal(error.code, 'FLOW_TARGET_MISSING')
+    assert.match(error.message, /avoid.*#result/)
+    assert.equal(error.diagnostics.flowLocations[0].line, 3)
+  })
+})
+
 test('a wrong locator retains a decodable capture, screenshot and the relevant flow locations', { timeout: 30_000 }, async () => {
   const source = `async function missingBadge(page) {
   await page.getByRole('status', { name: 'Saved' }).waitFor({ timeout: 200 })

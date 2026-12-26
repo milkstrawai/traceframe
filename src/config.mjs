@@ -25,8 +25,25 @@ export const DEFAULTS = {
 const LONGEST_TIMEOUT = 2_147_483
 // Browser and page setup that only record() does. recordPage() callers set up their own page, so it rejects these.
 const LAUNCH_OPTIONS = ['url', 'browser', 'gpu', 'storageState', 'readyTimeout', 'viewportWidth', 'viewportHeight', 'preset']
+// Scenes supply their own output path and inherit cancellation and progress from recordScenes().
+export const RECORD_OPTIONS = [
+  ...LAUNCH_OPTIONS,
+  'flow', 'appBuild', 'scale', 'fps', 'captureQuality', 'captureDiagnostics', 'flowTimeout', 'postRoll', 'runDirectory',
+  'audio', 'crf', 'encoderPreset', 'encoderThreads', 'autoZoom', 'keepLoadingFlashes', 'adaptiveCursor', 'hideIdleCursor',
+  'clickSound', 'clickVolume',
+]
+const API_OPTIONS = [...RECORD_OPTIONS, 'output', 'signal', 'onProgress']
+export const AUDIO_OPTIONS = ['path', 'offset']
+
+export function checkOptions(options, keys, where, validate = check) {
+  validate(options && typeof options === 'object' && !Array.isArray(options), `${where} must be an object.`)
+  for (const key of Object.keys(options)) {
+    validate(keys.includes(key), `Unknown option "${key}" in ${where}.`)
+  }
+}
 
 export function createConfig(options = {}) {
+  checkOptions(options, API_OPTIONS, 'record() options')
   const presetName = options.preset ?? DEFAULTS.preset
   check(Object.hasOwn(PRESETS, presetName), `Unknown preset: ${presetName}`)
   const preset = PRESETS[presetName]
@@ -54,6 +71,7 @@ export function createConfig(options = {}) {
 }
 
 export function createPageConfig(options = {}) {
+  checkOptions(options, [...API_OPTIONS, 'page', 'voice', 'initialPointer'], 'recordPage() options')
   const { page } = options
   check(typeof page?.viewportSize === 'function' && page.screencast, 'A Playwright Page with screencast support is required.')
   check(!page.isClosed(), 'The supplied page is closed.')
@@ -96,6 +114,8 @@ function recordingConfig(options, viewport, defaults) {
   const flowTimeout = options.flowTimeout ?? DEFAULTS.flowTimeout
   check(Number.isFinite(flowTimeout) && flowTimeout > 0, 'Flow timeout must be more than 0 seconds.')
   const runDirectory = options.runDirectory ? resolve(options.runDirectory) : undefined
+  // A live supplier can return extra metadata after capture. Only check option names on static input.
+  if (options.audio && typeof options.audio === 'object') checkOptions(options.audio, AUDIO_OPTIONS, 'audio')
 
   return {
     output,

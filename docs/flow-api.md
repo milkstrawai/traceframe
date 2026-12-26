@@ -136,7 +136,7 @@ Call `mark('reply visible')` when the result appears. The summary records `{ nam
 
 A fixed position wins. Otherwise Traceframe prefers the bottom unless the top covers less of the following, in order of priority.
 
-1. The `avoid` locator’s bounds at the start of the caption.
+1. The `avoid` locator’s bounds at the start of the caption. Traceframe waits for the element to appear in the DOM and measures its layout box. If the line’s own click produces it, wait for the visible result and use `avoid` on the next line.
 2. Changes during the caption, such as a menu appearing or disappearing.
 3. Changes in the preceding three seconds, such as a toast.
 4. The pointer’s target or the moving pointer.

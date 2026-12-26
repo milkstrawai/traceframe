@@ -87,7 +87,8 @@ test('focus measures the visible group before the action and follows the speech 
   for (const focus of [[], [null], 'invalid']) {
     await assert.rejects(say('Compare.', { focus }), { code: 'INVALID_FLOW' })
   }
-  await assert.rejects(say('Compare.', { focus: { boundingBox: () => null } }), { code: 'FLOW_TARGET_MISSING' })
+  const hidden = { boundingBox: () => null, toString: () => "locator('li:has(#balance)')" }
+  await assert.rejects(say('Compare.', { focus: [hidden] }), { code: 'FLOW_TARGET_MISSING', message: /focus.*#balance.*before this line/ })
   let offset = 0
   const target = x => ({ boundingBox: async () => ({ x: x + offset, y: 60, width: 80, height: 30 }) })
   await say('Compare.', { focus: [target(100), target(260)], during: () => { offset++ } })
@@ -440,6 +441,25 @@ test('reports a voice-enabled flow that spoke no lines and makes no track', asyn
   const { narration } = setup({ clips: {} })
   assert.deepEqual(await narration.finish({ directory: tmpdir(), captions: true }), {})
   assert.match(warning.mock.calls[0].arguments[0], /flow spoke no lines/)
+})
+
+test('names a timed-out caption subject, keeping URL parameters private and other locator errors intact', async () => {
+  const { say } = setup()
+  const timeout = Object.assign(new Error('Timeout exceeded'), { name: 'TimeoutError' })
+  for (const href of ['/order?token=private', 'order?token=private', '?token=private', 'order#token=private', 'order?ids[]=1&token=private']) {
+    const avoid = { boundingBox: () => { throw timeout }, toString: () => `locator('a[href="${href}"]')` }
+    await assert.rejects(say('Saved.', { avoid }), error => {
+      assert.equal(error.code, 'FLOW_TARGET_MISSING')
+      assert.equal(error.cause, timeout)
+      assert.match(error.message, /avoid.*href/)
+      assert.doesNotMatch(error.message, /private/)
+      return true
+    })
+  }
+  const button = { boundingBox: () => null, toString: () => "getByRole('dialog', { name: 'Discard changes?' }).locator('[data-action=discard]')" }
+  await assert.rejects(say('Saved.', { avoid: button }), /Discard changes\?.*data-action=discard/)
+  const strict = new Error('strict mode violation')
+  await assert.rejects(say('Saved.', { avoid: { boundingBox: () => { throw strict } } }), error => error === strict)
 })
 
 test('checks avoidance on the active page only for automatic caption placement', async () => {

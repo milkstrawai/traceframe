@@ -1,14 +1,14 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 
-import { savedVideo, takeCues } from '../src/take.mjs'
+import { readJson, savedVideo, takeCues } from '../src/take.mjs'
 
 const [summaryPath, kind, number, ...extra] = process.argv.slice(2)
 if (!summaryPath || extra.length || Boolean(kind) !== Boolean(number)) {
   throw new Error('Usage: node review-cue.mjs summary.json [line|click|mark|caption number]')
 }
-const take = JSON.parse(await readFile(summaryPath, 'utf8'))
+const take = await readJson(summaryPath)
 const { duration, fps } = take
 const cues = takeCues(take)
 if (!kind) {

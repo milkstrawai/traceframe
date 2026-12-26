@@ -1,4 +1,4 @@
-import test, { after, before } from 'node:test'
+import test, { after, before, describe } from 'node:test'
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright'
 
@@ -498,6 +498,10 @@ test('a failed cue stops a travelling pointer before a recovery click', { timeou
     assert.deepEqual(recovery.from, easePoint(interrupted.from, interrupted.to, interrupted.progress))
   }, narration)
 })
+
+// These mostly wait for a page to scroll and settle, so run a few at once, each on its own page. The spoken cues above
+// and the tests after this group depend on timing to a fraction of a second, so they stay on their own.
+describe('flow helpers on a page', { concurrency: 4 }, () => {
 
 for (const action of ['hover', 'click', 'scroll']) {
   test(`${action} releases replaced targets and temporary iframe handles`, { timeout: 30_000 }, async () => {
@@ -1580,6 +1584,8 @@ for (const overflow of ['hidden', 'auto']) {
   })
 }
 
+})
+
 for (const nested of [false, true]) {
   test(`waits for every page around ${nested ? 'nested sticky iframes' : 'a sticky iframe'} to stop scrolling`, { timeout: 30_000 }, async () => {
     const wrap = (content) => `<main style="height:6000px"><iframe style="display:block;position:sticky;top:-30px;width:400px;height:200px;border:0" srcdoc="${content.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"></iframe></main><script>scrollTo(0,1200)</script>`
@@ -1670,16 +1676,25 @@ test('a late navigation during hit testing cannot redirect the click', async () 
 
 test('re-aims once at a moving control before pressing and never double-submits', async () => {
   for (const shifts of [1, 2]) {
-    await withPage('<button style="position:absolute;left:100px;top:100px">Submit</button>', async ({ page, api, trace }) => {
-      await page.locator('button').evaluate((button, remaining) => {
-        window.presses = 0
-        button.onpointerenter = () => { if (remaining-- > 0) button.style.left = button.offsetLeft + 140 + 'px' }
-        button.onpointerdown = () => window.presses++
-      }, shifts)
-      const click = api.click(page.getByRole('button'), { duration: 0.05, dwell: 0 })
+    await withPage('<button style="position:absolute;left:100px;top:100px" onpointerdown="this.textContent++">0</button>', async ({ page, api, trace }) => {
+      const button = page.getByRole('button')
+      // Chromium can skip the second pointerenter if the pointer jumps straight to the new position.
+      // Move the real button as soon as the pointer reaches it, before Traceframe checks the landing.
+      const move = page.mouse.move.bind(page.mouse)
+      let moved = 0
+      page.mouse.move = async (x, y) => {
+        await move(x, y)
+        if (moved < shifts && await button.evaluate((el, [x, y]) => {
+          if (document.elementFromPoint(x, y) !== el) return false
+          el.style.left = el.offsetLeft + 140 + 'px'
+          return true
+        }, [x, y])) moved++
+      }
+      const click = api.click(button, { duration: 0.05, dwell: 0 })
       if (shifts === 1) await click
       else await assert.rejects(click, { code: 'FLOW_TARGET_MOVED' })
-      assert.equal(await page.evaluate(() => window.presses), shifts === 1 ? 1 : 0)
+      assert.equal(moved, shifts)
+      assert.equal(await button.textContent(), shifts === 1 ? '1' : '0')
       assert.equal(trace.clicks.length, shifts === 1 ? 1 : 0)
     })
   }

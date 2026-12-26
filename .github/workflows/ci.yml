@@ -11,13 +11,18 @@ permissions:
 
 jobs:
   test:
-    name: ${{ matrix.os }} / Node ${{ matrix.node }}
+    name: ${{ matrix.os }} / Node ${{ matrix.node }} / ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
         node: [22, 24]
+        # Split the test files in two. Run smoke and package checks once per OS on Node 24.
+        part: [1/2, 2/2, package]
+        exclude:
+          - node: 22
+            part: package
 
     steps:
       - name: Check out repository
@@ -35,13 +40,12 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps --only-shell chromium
 
-      # The voice tests download the voice model on first use; keep it between runs.
+      # Restore only exact matches so a shard without voice tests cannot save an old model under a new key.
       - name: Cache the voice model
         uses: actions/cache@v6
         with:
           path: ~/.cache/traceframe
           key: voice-model-${{ hashFiles('src/voice.mjs') }}
-          restore-keys: voice-model-
 
       - name: Install FFmpeg on Linux
         if: runner.os == 'Linux'
@@ -56,16 +60,17 @@ jobs:
         run: choco install ffmpeg --yes --no-progress
 
       - name: Run tests
-        run: npm test -- --test-concurrency=2
+        if: matrix.part != 'package'
+        run: npm test -- --test-concurrency=2 --test-shard=${{ matrix.part }}
 
       - name: Run standard capture smoke test
-        if: matrix.node == 24
+        if: matrix.part == 'package'
         run: npm run test:smoke
         env:
           TRACEFRAME_PRESET: standard
 
       - name: Install and run the packed package
-        if: matrix.node == 24
+        if: matrix.part == 'package'
         run: npm run test:package
 
   ffmpeg-compatibility:

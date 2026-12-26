@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
-import { captionSubject, renderLabels } from './captions.mjs'
+import { renderLabels, subjectBox } from './captions.mjs'
 import { runFiles } from './config.mjs'
 import { pointerPresses } from './cursor.mjs'
 import { TraceframeError } from './errors.mjs'
@@ -20,12 +20,7 @@ async function focusBox(focus, signal, checkPage) {
   if (!locators.length || locators.some(l => typeof l?.boundingBox !== 'function')) {
     throw new TraceframeError('say() focus needs a locator or a non-empty array of locators.', { code: 'INVALID_FLOW' })
   }
-  const boxes = await Promise.all(locators.map(async locator => {
-    checkPage?.(locator)
-    const box = await locator.boundingBox({ signal })
-    if (!box) throw new TraceframeError('The subject of say() focus must be visible.', { code: 'FLOW_TARGET_MISSING' })
-    return box
-  }))
+  const boxes = await Promise.all(locators.map(locator => subjectBox(locator, 'focus', signal, checkPage)))
   const x = Math.min(...boxes.map(b => b.x)), y = Math.min(...boxes.map(b => b.y))
   return { x, y, width: Math.max(...boxes.map(b => b.x + b.width)) - x, height: Math.max(...boxes.map(b => b.y + b.height)) - y }
 }
@@ -163,7 +158,7 @@ export function createNarration({ rate, speak, drawCaptions }) {
       }
       const line = turn.then(async () => {
         const subject = await focusBox(focus, flowSignal, checkPage)
-        const box = captions && !caption ? await captionSubject(avoid, flowSignal, checkPage) : undefined
+        const box = captions && !caption ? await subjectBox(avoid, 'avoid', flowSignal, checkPage) : undefined
         return startLine(text, { during, target, on, index, clickOptions,
           caption, captionText, avoid: box ?? subject, focus: subject, cues })
       })

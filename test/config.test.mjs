@@ -89,6 +89,15 @@ test('capture quality and diagnostics are explicit settings for both recording A
 
 const page = { viewportSize: () => ({ width: 640, height: 480 }), screencast: {}, isClosed: () => false }
 
+test('both recording APIs reject unknown options and name the key without its value', () => {
+  assert.throws(() => createConfig({ ...base, viewportWidht: 300 }),
+    { code: 'INVALID_CONFIG', message: 'Unknown option "viewportWidht" in record() options.' })
+  assert.throws(() => createPageConfig({ paeg: page }),
+    { code: 'INVALID_CONFIG', message: 'Unknown option "paeg" in recordPage() options.' })
+  assert.throws(() => createConfig({ ...base, audio: { path: 'audio.wav', ofset: 2 } }),
+    { code: 'INVALID_CONFIG', message: 'Unknown option "ofset" in audio.' })
+})
+
 test('existing-page settings use the caller viewport with explicit scale and fps', () => {
   const config = createPageConfig({ page })
   assert.deepEqual(config.video, { width: 640, height: 480, fps: 30 })
@@ -99,6 +108,7 @@ test('existing-page settings reject implicit browser setup and unfixed viewports
   assert.throws(() => createPageConfig(), { code: 'INVALID_CONFIG' })
   assert.throws(() => createPageConfig({ page: { ...page, viewportSize: () => null } }), /fixed viewport/)
   assert.throws(() => createPageConfig({ page: { ...page, isClosed: () => true } }), /closed/)
+  assert.doesNotThrow(() => createPageConfig({ page, preset: undefined }))
   for (const key of ['url', 'browser', 'gpu', 'storageState', 'readyTimeout', 'viewportWidth', 'viewportHeight', 'preset']) {
     assert.throws(() => createPageConfig({ page, [key]: 'unused' }), { code: 'INVALID_CONFIG', message: new RegExp(`does not accept ${key}`) })
   }
