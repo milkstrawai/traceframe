@@ -2,6 +2,8 @@
 
 [Example](#run-the-example) · [Write a flow](#write-a-flow) · [One flow](#record-one-flow) · [Several scenes](#record-several-scenes) · [Review](#check-the-recording) · [Common tasks](#common-recording-tasks) · [Troubleshoot](#diagnose-a-failed-take) · [Sharing](#edit-and-share-a-copy)
 
+For one task, [write a flow](#write-a-flow), [record it](#record-one-flow), then [check the result](#check-the-recording). For chapters or a before-and-after comparison, [use scenes](#record-several-scenes) so you can retake just the part that changed.
+
 ## Prepare the project
 
 Follow the [installation instructions](../README.md#install). Run the shell examples from the project root on macOS or Linux.
@@ -27,28 +29,14 @@ demo_url=$(node -p 'require("node:url").pathToFileURL(process.argv[1]).href' "$T
   .traceframe/tools/node_modules/.bin/traceframe review .traceframe/walkthrough.json
 ```
 
-Open `.traceframe/walkthrough.mp4`. The JSON file records the timing of each line and word-timed click. Writing to a temporary file first preserves the last successful summary if a retake fails.
+Open `.traceframe/walkthrough.mp4`. The JSON file records the timing of each line and word-timed click. Writing to a temporary file first keeps the last good summary if a retake fails.
 
-- **From a Traceframe checkout** — After `npm ci`, skip the example install, set `TRACEFRAME_EXAMPLES="$PWD/examples"`, and use `node src/cli.mjs` for both commands.
-- **With a global install** — Run `npm install -g traceframe phonon-tts@0.7.1` once, set `TRACEFRAME_EXAMPLES="$(npm root -g)/traceframe/examples"`, and use `traceframe` directly.
+- **From a Traceframe checkout** — After `npm ci`, skip the install, set `TRACEFRAME_EXAMPLES="$PWD/examples"`, and use `node src/cli.mjs` for both commands.
 - **Without narration** — Try [recipes-flow.mjs](../examples/recipes-flow.mjs) with the same page. It types, selects a file, and scrolls.
-- **For a complete walkthrough** — [Recreate the three-scene README demo](https://github.com/milkstrawai/traceframe/blob/main/CONTRIBUTING.md#recreate-the-readme-demo) in a Traceframe checkout.
-
-<details>
-<summary>Check the browser and FFmpeg without installing the voice runtime</summary>
-
-```sh
-mkdir -p .traceframe
-printf '%s\n' 'export default async function ({ wait }) { await wait(0.2) }' > .traceframe/smoke.mjs
-npx -y traceframe record --url 'data:text/html,<h1>Traceframe smoke</h1>' \
-  --flow .traceframe/smoke.mjs --out .traceframe/smoke.mp4 --preset draft
-```
-
-</details>
 
 ## Write a flow
 
-Choose a starting state, one task, and a visible result. Inspect the running app at the [recording viewport](cli-and-api.md#presets) and use Playwright locators based on roles, labels, or test IDs. Use demo data and reset any state the flow changes before a retake.
+Choose a starting state, one task, and a visible result. Inspect the running app at the [recording viewport](cli-and-api.md#presets), 1280×800 CSS pixels by default. Use Playwright locators based on roles, labels, or test IDs. Use demo data and reset any state the flow changes before a retake.
 
 Traceframe opens a fresh browser. For pages behind a login, [save a demo session](#save-and-switch-login-state) and pass `--storage-state .auth/account.json` to `record` or set `storageState` in your scene manifest.
 
@@ -74,6 +62,9 @@ export default async function ({ page, say, wait }) {
 
 `ready` runs before capture. The default function runs on camera. Use Traceframe’s [pointer helpers](flow-api.md#pointer) for visible clicks. Here, [`during`](flow-api.md#voice-over) starts waiting before the click, and `say()` waits for the reply before the next line. For a streaming reply, wait for that request’s completion indicator.
 
+- **Keep the result clear.** Use `avoid` to keep captions off the reply. Both `avoid` and [`focus`](flow-api.md#narration-focus) measure the element before the line starts. If a click reveals it, wait for it and use the option on the next line.
+- **Check the pointer.** If a status replaces the button under the arrow, use [`move()`](flow-api.md#pointer) to park it in nearby empty space while describing the result. The arrow extends down and right from its tip.
+
 Keep standard output free for the JSON summary. Use `console.error()` for debug messages in a flow.
 
 ## Record one flow
@@ -91,15 +82,13 @@ npx -y -p traceframe -p phonon-tts@0.7.1 traceframe record \
   npx -y -p traceframe -p phonon-tts@0.7.1 traceframe review .traceframe/review/send.json
 ```
 
-For a rehearsal, add `--preset draft` and use separate draft filenames. If your script already owns a page, use [`recordPage()`](cli-and-api.md#record-a-page-you-already-opened).
-
-If the user requests separate clips, run `record` once per flow, one at a time. Give each MP4 and its summary a unique name.
+The default output is 2560×1600 at 60 FPS. Rehearse with `--preset draft` for 1280×800 at 30 FPS and use separate draft filenames. Record separate clips one at a time with a unique name for each MP4 and summary. If your script already owns a page, use [`recordPage()`](cli-and-api.md#record-a-page-you-already-opened).
 
 ### Loading flashes
 
 When the current tab navigates, reloads or changes routes in a single-page app, Chromium can briefly show a blank white or black screen. Traceframe holds the last visible picture through that gap in the MP4. The next page appears at its original time. The cursor, captions and audio continue normally.
 
-The whole gap must last at most one second, with a distinct picture on each side. It can overlap the navigation or start within a second afterwards. Traceframe checks the original pixels, so text, spinners and loading skeletons stay visible. The first load of a new tab is outside this check.
+The gap must last at most one second, with a distinct picture on each side. It can overlap navigation or start within a second afterwards. Text, spinners and loading skeletons stay visible. The first load of a new tab is outside this check.
 
 The [take summary](cli-and-api.md#the-recording-summary) lists the intervals in `hiddenFlashes`, split by color if the blank changes from white to black or vice versa. Black includes Chromium’s dark-mode background.
 
@@ -131,23 +120,21 @@ Traceframe starts moving 0.75 seconds before a [helper click](flow-api.md#pointe
 
 A small control can get a close-up of up to 1.8×. The camera makes room for the response, the control’s table row, list item or associated label, and nearby blocks of text. For example, clicking a message in a split inbox can leave the view wide so the message itself stays visible.
 
-Nearby clicks share a steady shot when the controls and their results fit together. If the action moves across the screen, the camera can pan to the next control. For example, it can follow a click on Export into the settings dialog. In a tall menu, the camera prioritizes the rows you visit, so the ends of the list may be out of view.
+Nearby clicks share a steady shot when the controls and their results fit together. If the action moves across the screen, the camera can pan to the next control. In a tall menu it prioritizes the rows you visit, so the ends of the list may be out of view.
 
-Give the pointer time to travel. A fast jump between distant controls can keep the view wide. With a longer pause, Traceframe can pull back and start a separate close-up, leaving at least 0.6 seconds at full size in between. After a pause, even a dialog’s Close button can get its own close-up. Check what stays in frame as the dialog disappears.
+Give the pointer time to travel. A fast jump between distant controls can keep the view wide. With a longer pause, Traceframe can leave at least 0.6 seconds at full size between close-ups. Check what stays in frame as a dialog closes.
 
-The camera stays wide for hovers alone, clicks too early to ease in, and shots that overlap a drag, scroll or page switch. An animation elsewhere on the page can also keep the view wide. Traceframe estimates which details belong together from the page layout. Use a caption’s [`avoid` locator](flow-api.md#captions) for detail it might miss, and check that delayed messages stay visible. Leave zoom off for an overview or to minimize motion.
+The camera stays wide for hovers alone, clicks too early to ease in, and shots that overlap a drag, scroll or page switch. An animation elsewhere on the page can also keep the view wide. Use a caption’s [`avoid` locator](flow-api.md#captions) for detail the camera might miss, and check that delayed messages stay visible. Leave zoom off for an overview or to minimize motion.
 
-For scene cuts, check `zooms` in the [take summary](cli-and-api.md#the-recording-summary). For takes recorded by `scenes`, look for `summary.json` beside the `take.mp4` listed in `chapters[].take`. Place both ends of a cut outside those intervals so the framing matches across the cut.
+If you [cut a scene](cli-and-api.md#cut-waits-and-hold-the-result), place both ends of the cut outside the `zooms` intervals in the [take summary](cli-and-api.md#the-recording-summary) so the framing matches. For takes recorded by `scenes`, look for `summary.json` beside the `take.mp4` listed in `chapters[].take`.
 
 To zoom, Traceframe crops and scales the captured frames during export. It uses FFmpeg’s `perspective` filter when a crop would shift the view or the faster filters are unavailable. Zooming can [increase export time and file size](performance.md#settings), especially on otherwise static pages. The browser viewport, caption size, audio and timing stay the same.
 
 ## Record several scenes
 
-Use `scenes` at the default preset to combine several flows into one MP4 with a chapter per flow. If a step needs debugging, [try that flow alone](#record-one-flow) with `--preset draft`.
+Use `scenes` to combine several flows into one MP4 with a chapter per flow. Write one flow file per scene and give each its own setup. For example, a scene that changes a member’s role needs an existing member even if the invitation scene never ran.
 
-Write one flow file per scene. Give each its own setup. For example, a scene that changes a member’s role needs an existing member even if the invitation scene never ran.
-
-Save this template as `.traceframe/review/scenes.json` beside your flow files. Replace `invite.mjs` and `roles.mjs` with your filenames, and set the URLs and build label for your app.
+Save this template as `.traceframe/review/scenes.json` beside your flow files, with your own filenames, URLs, and build label.
 
 ```json
 {
@@ -172,7 +159,7 @@ Save this template as `.traceframe/review/scenes.json` beside your flow files. R
 
 The first chapter opens on the app. `"card": {}` introduces the second with its title on black, long enough to read. Paths inside the manifest are relative to the manifest. For a saved login in the project root’s `.auth/` directory, add `"storageState": "../../.auth/account.json"` to `defaults`.
 
-For a long walkthrough, run the commands below with just the first scene in the manifest. [Review that chapter](#check-the-recording) for pacing, detail, and readability before adding the remaining scenes.
+For a long walkthrough, run the commands below with just the first scene and [review that chapter](#check-the-recording) before adding the rest.
 
 ```sh
 npx -y -p traceframe -p phonon-tts@0.7.1 traceframe scenes .traceframe/review/scenes.json \
@@ -181,36 +168,23 @@ npx -y -p traceframe -p phonon-tts@0.7.1 traceframe scenes .traceframe/review/sc
   npx -y -p traceframe -p phonon-tts@0.7.1 traceframe review .traceframe/review/review.json
 ```
 
-Open `.traceframe/review/review.mp4`. On a rerun, Traceframe reuses finished takes when the scene ID, flow file, and recording settings match.
+Open `.traceframe/review/review.mp4`. On a rerun, Traceframe reuses finished takes when the scene ID, flow file, and recording settings match. If the takes are still accurate after a new commit, keep the same `appBuild` label.
 
-Traceframe can’t detect changes to the running app, data, or imported helpers. Before reusing a take, compare the recorded steps and results with the running app. Check the narration, dates, and demo values too. If the take is still accurate after a new commit, keep the same `appBuild` label to reuse it.
-
-If anything is out of date, update the flow and its setup as needed, then record the affected scenes again.
+**Traceframe can’t detect changes to the running app, data, or imported helpers.** After such a change, compare every scene with the app, including the narration, dates, and demo values. A scene can show the change even if its flow file never mentions it. Update the flows, then record the affected scenes again.
 
 - **One or a few scenes** — Leave `defaults.appBuild` unchanged and add `--retake roles` to the `scenes` command. Repeat `--retake <id>` for each affected scene.
 - **Full refresh** — Change `defaults.appBuild`. Every scene that inherits that label gets a new take.
 
-Check the end of the previous scene and the start of the next one. If you change an invitee’s name, the next scene may still open on the old name. Update that scene’s setup and record it again. For a PR walkthrough, never paste corrected values over the recorded UI.
+Check the end of the previous scene and the start of the next one. If you change an invitee’s name, the next scene may still open on the old name. For a PR walkthrough, never paste corrected values over the recorded UI.
 
 To cut a wait or freeze the final picture, [edit the manifest](cli-and-api.md#cut-waits-and-hold-the-result) and rerun the same command. These edits reuse the footage.
 
 ### Show a bug before and after a fix
 
-Before each take, verify the build at the recording URL. Check a version number or a behavior that distinguishes the two builds. If the check changes demo data, restore it before recording. `--app-build` and `appBuild` label the recording but don’t verify what the server is running.
+Use the same demo data, actions, dimensions, and FPS for both takes. `--app-build` only labels a recording. Verify the build before each take and reset any data changed by the check.
 
-**Record the bug once.** Run the base version with demo data. Write `.traceframe/review/before.mjs` to wait for the visible bug. Substitute your app’s URL in this command.
-
-```sh
-npx -y -p traceframe -p phonon-tts@0.7.1 traceframe record \
-  --url http://localhost:3000/team --app-build main \
-  --flow .traceframe/review/before.mjs \
-  --out .traceframe/review/before.mp4 > .traceframe/review/before.json.tmp && \
-  mv .traceframe/review/before.json.tmp .traceframe/review/before.json
-```
-
-**Prepare the fix.** Keep `before.mp4` and `before.json` together. Start the fixed app with the same initial data. Write `after.mjs` beside `before.mjs` to follow the same actions and wait for the correct result.
-
-**Build the comparison.** In the [manifest above](#record-several-scenes), set `defaults.appBuild` to the fixed build, replace the `scenes` array with the one below, and adjust the URL. Use the same dimensions and FPS as the base take.
+1. Run the base version. Write `.traceframe/review/before.mjs` to show the bug. Use the [`record` command](#record-one-flow) with `--app-build main` and replace `send` with `before` in all paths. Keep `before.mp4` and `before.json` together.
+2. Start the fixed app. Write `after.mjs` beside `before.mjs` to show the corrected result. In the [manifest above](#record-several-scenes), set `defaults.appBuild` to the fixed build and replace the `scenes` array.
 
 ```json
 [
@@ -232,7 +206,7 @@ The examples below use the chaptered video. For the [single flow](#record-one-fl
 
 ### Inspect frames with FFmpeg
 
-This works with the `npx` workflow. Use `cues[].at` in the review report to find a line, click, caption, or mark in seconds. Choose a time just before or after that event to inspect the full-size frame. For example, to see a result at 12.4 seconds, run the following from the project root.
+Use `cues[].at` in the review report to find a line, click, caption, or mark in seconds. To see the full-size frame at 12.4 seconds, run the following from the project root.
 
 ```sh
 video=.traceframe/review/review.mp4
@@ -240,7 +214,7 @@ mkdir -p .traceframe/inspection-1
 ffmpeg -ss 12.4 -i "$video" -frames:v 1 -update 1 .traceframe/inspection-1/detail.png
 ```
 
-For an overview, sample every two seconds into sheets of 20 frames. Use a fresh directory for each inspection. The last sheet may have empty cells.
+For an overview, sample every two seconds into sheets of 20 frames. Use a fresh directory for each inspection.
 
 ```sh
 video=.traceframe/review/review.mp4
@@ -250,15 +224,11 @@ ffmpeg -i "$video" \
   -fps_mode vfr .traceframe/inspection-1/sheet-%03d.png
 ```
 
-FFmpeg 5.0 needs `-vsync vfr` in place of `-fps_mode vfr`. For timestamps, use a build with `drawtext` and a font. If necessary, install `brew install ffmpeg-full` and use `"$(brew --prefix ffmpeg-full)/bin/ffmpeg"` on macOS. To specify a font, insert `fontfile=/path/to/font.ttf:` before `text=`.
-
-If you only have the MP4, `ffmpeg -v error -xerror -i .traceframe/review/review.mp4 -f null -` checks decoding.
+FFmpeg 5.0 needs `-vsync vfr` in place of `-fps_mode vfr`. If your build lacks `drawtext` or a font, remove the `drawtext` filter or insert `fontfile=/path/to/font.ttf:` before `text=`.
 
 ### Review a narration cue or transition
 
-Optionally, use the [cue review script](../examples/review-cue.mjs) to replay an event with sound. The commands below use the [example installation](#run-the-example). For a checkout or global install, adjust `TRACEFRAME_EXAMPLES` as described there. For an `npx`-only setup, the FFmpeg commands above require no extra install.
-
-List the available cues first, then pick a type and number from that list.
+To replay an event with sound, use the [cue review script](../examples/review-cue.mjs) from the [example installation](#run-the-example). List the cues, then pick a type and number.
 
 ```sh
 TRACEFRAME_EXAMPLES="$PWD/.traceframe/tools/node_modules/traceframe/examples"
@@ -267,9 +237,7 @@ node "$TRACEFRAME_EXAMPLES/review-cue.mjs" "$summary"
 node "$TRACEFRAME_EXAMPLES/review-cue.mjs" "$summary" line 1
 ```
 
-Each selection prints a new directory containing `before.png`, `after.png`, and `replay.mp4`. The frames bracket the cue’s start. The clip includes up to a second on either side of the cue. Word-timed clicks use their line number. Silent captions and marks each have their own numbering.
-
-For the bundled demo, use `summary=.traceframe/walkthrough.json`. Check the pulse on **Send** with `click 2`, the reply appearing with `mark 1`, and the description of the reply with `line 3`.
+Each selection prints a new directory with `before.png`, `after.png`, and `replay.mp4`. Word-timed clicks use their line number. Silent captions and marks each have their own numbering.
 
 ## Common recording tasks
 
@@ -277,7 +245,7 @@ For the bundled demo, use `summary=.traceframe/walkthrough.json`. Check the puls
 
 ### Save and switch login state
 
-Treat saved state like a password. Keep it in an ignored directory and use an account suitable for a demo. To sign in interactively, use full Chromium on a machine with a display.
+Treat saved state like a password. Keep it in an ignored directory and use a demo account. To sign in interactively, use full Chromium on a machine with a display.
 
 ```sh
 mkdir -p .auth
@@ -294,7 +262,7 @@ await page.getByRole('heading', { name: 'Example workspace' }).waitFor()
 await page.context().storageState({ path: '.auth/account.json', indexedDB: true })
 ```
 
-For a second account, save another file from a fresh login. Prefer a separate scene per account. To switch mid-take, leave the app to release IndexedDB connections, replace the context’s cookies and origin storage, and return on the same page.
+For a second account, save another file from a fresh login and prefer a separate scene. To switch mid-take, leave the app first to release IndexedDB connections.
 
 ```js
 await page.goto('about:blank')
@@ -360,11 +328,11 @@ To open a tab yourself, use `await page.context().newPage()`, load the page, the
 
 ### Point to items by name
 
-When the narrator lists several columns or controls, pair each name with its locator using [word cues](flow-api.md#word-cues). A single `hover()` leaves the pointer on one item for the whole line. Use `run` on a cue to reveal or animate something on that word. Watch the result at normal speed. If the pointer rushes through the list, give the names more space in the narration.
+When the narrator lists several columns or controls, pair each name with its locator using [word cues](flow-api.md#word-cues). A single `hover()` leaves the pointer on one item for the whole line. If the pointer rushes through the list, give the names more space in the narration.
 
 ### Add captions and reading time
 
-For narration, [`say()`](flow-api.md#voice-over) captions each line while it plays. In a silent flow, use `caption()` without installing the voice runtime. Budget about 12 characters per second and at least 2.5 seconds to read. The default is only 2 seconds, so set `duration` for longer text.
+[`say()`](flow-api.md#voice-over) captions each line while it plays. In a silent flow, use `caption()`. Budget about 12 characters per second and at least 2.5 seconds to read. The default is only 2 seconds, so set `duration` for longer text.
 
 ```js
 const reply = page.getByRole('list', { name: 'Replies' }).getByRole('listitem').first()
@@ -391,7 +359,7 @@ export async function ready({ page }) {
 }
 ```
 
-The two Chromium overrides cover `Intl`, `navigator.language`, and `Accept-Language`. The empty `userAgent` keeps Chromium’s own user agent and client hints. Traceframe waits for fonts on the initial URL. Wait for them yourself after navigating elsewhere.
+The two Chromium overrides cover `Intl`, `navigator.language`, and `Accept-Language`. The empty `userAgent` keeps Chromium’s own user agent and client hints. Wait for fonts after navigating away from the initial URL.
 
 ## Diagnose a failed take
 
@@ -410,24 +378,11 @@ traceframe: [FLOW_FAILED] Expected the Saved status.
   Details: /project/.traceframe/runs/demo-1/failure.json
 ```
 
-Here the page couldn’t reach the API. Open the screenshot and inspect the raw capture near the reported time. The raw video lacks Traceframe’s overlays and may run past the failure. A closed page can prevent a screenshot.
+Here the page couldn’t reach the API. Open the screenshot and inspect the raw capture near the reported time. It has no cursor or captions and may run past the failure.
 
 ## Edit and share a copy
 
-For a chaptered walkthrough, [cut waits in the manifest](cli-and-api.md#cut-waits-and-hold-the-result) and rerun `scenes`. Traceframe updates the chapter times, audio, and cues together. For previews, work on a copy of the finished MP4 so the pointer stays aligned with the page.
-
-### Speed up a wait
-
-This **silent preview** plays seconds 2–9 at 4×. It drops the original chapter markers with `-map_chapters -1` because they would point to the wrong times after the edit. Keep the original summary with the original MP4.
-
-To find the interval, call `mark('export started')` and `mark('export finished')` around the wait and look up those timestamps in `marks`. Adjust the trim times below and match `fps` to the source (60 for standard, 30 for draft).
-
-```sh
-video=.traceframe/review/review.mp4
-ffmpeg -i "$video" -filter_complex \
-  "[0:v]trim=0:2,setpts=PTS-STARTPTS[a];[0:v]trim=2:9,setpts=(PTS-STARTPTS)/4[b];[0:v]trim=9,setpts=PTS-STARTPTS[c];[a][b][c]concat=n=3,fps=60[v]" \
-  -map "[v]" -map_chapters -1 -c:v libx264 -crf 18 -movflags +faststart .traceframe/faster.mp4
-```
+To shorten a wait, [cut it in the manifest](cli-and-api.md#cut-waits-and-hold-the-result) and rerun `scenes`. For previews, work on a copy of the finished MP4.
 
 ### Make a smaller MP4 or animated preview
 
@@ -437,6 +392,6 @@ ffmpeg -i "$video" -c:v libx264 -crf 28 -c:a copy -movflags +faststart .tracefra
 ffmpeg -i "$video" -vf "fps=12,scale=1280:-1" -c:v libwebp_anim -quality 75 -loop 0 .traceframe/preview.webp
 ```
 
-In tests, the smaller MP4 took about half to a third of the space, with slightly softer text during scrolling. For half-size playback, replace `-crf 28` with `-vf "scale=trunc(iw/4)*2:-2" -crf 23`. That brought the test files down to about one fifth to one seventh of the originals. WebP requires an FFmpeg build with `libwebp_anim`.
+In tests, the smaller MP4 took about half to a third of the space, with slightly softer text during scrolling. For half-size playback, replace `-crf 28` with `-vf "scale=trunc(iw/4)*2:-2" -crf 23`. WebP requires an FFmpeg build with `libwebp_anim`.
 
 Traceframe doesn’t upload recordings. For an approved GitHub upload, check that your [GitHub CLI supports attachments](https://docs.github.com/en/github-cli/github-cli/attaching-files-with-github-cli) with `gh pr comment --help`. With push access you can attach an MP4 for inline playback. For a video hosted elsewhere, use a link with a WebP preview. Mention any edits to the pace.
