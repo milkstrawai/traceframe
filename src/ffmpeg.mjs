@@ -191,7 +191,7 @@ export function filterComplexFileOption(major) {
 }
 
 // FFmpeg limits expression depth to 100. A flat chain of additions can exceed
-// that on recordings with many shots or loading flashes.
+// that on recordings with many shots, loading flashes or audio dips.
 export function sum(terms) {
   if (terms.length === 1) return terms[0]
   const mid = Math.floor(terms.length / 2)
