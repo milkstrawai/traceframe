@@ -184,6 +184,23 @@ test('turns the audio down under the narration just enough to sit 18 dB below th
   } finally { await rm(directory, { recursive: true, force: true }) }
 })
 
+test('FFmpeg lowers and restores the background through more than 100 separate narration lines', async () => {
+  const trace = { initialPointer: { x: 0, y: 0 }, moves: [], clicks: [] }
+  const duck = Array.from({ length: 120 }, (_, i) => ({ start: i * 2, end: i * 2 + 0.5, cut: 20 }))
+  const { audioScript } = buildRenderFilters({ trace, scale: 1, fps: 30, audio: { offset: 0 }, narration: {}, duck })
+  // Replace the background file (input 2) with a constant and the voice (input 3) with silence
+  // so we can measure the gain directly from the mixed samples.
+  const graph = `aevalsrc=0.5|0.5:s=48000[2:a:0];anullsrc=r=48000[3:a:0];${audioScript}`
+  const rate = 200 // Keep four minutes of stereo samples below runCommand's 1 MiB buffer limit.
+  const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-filter_complex', graph, '-map', '[finalAudio]',
+    '-t', String(duck.length * 2), '-ar', String(rate), '-f', 'f32le', '-'], { encoding: 'buffer' })
+  const sample = time => stdout.readFloatLE(time * rate * 8)
+  for (const { start } of duck) {
+    assert.ok(Math.abs(sample(start + 0.25) - 0.05) < 0.001, `lowered at ${start}s`)
+    assert.ok(Math.abs(sample(start + 1) - 0.5) < 0.001, `restored after ${start}s`)
+  }
+})
+
 test('turns the audio down under a short last line and under audio that overlaps the edge of a line', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-duck-edges-'))
   try {

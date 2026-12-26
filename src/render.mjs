@@ -231,7 +231,7 @@ function audioFilters(input, audio, narration, duck, clickVolume) {
   const dips = duck.filter(({ cut }) => cut > 0)
     .map(({ start, end, cut }) => `${number(1 - 10 ** (-cut / 20))}*clip(min(t-${number(start)},${number(end)}-t)/${DUCK.fade}+1,0,1)`)
   // The level is set once per frame, so short frames keep its fades smooth.
-  const level = dips.length ? `,asetnsamples=240,volume='1-(${dips.join('+')})':eval=frame` : ''
+  const level = dips.length ? `,asetnsamples=240,volume='1-(${sum(dips)})':eval=frame` : ''
   // Match sample rates and channel layouts before mixing. For a single
   // source the encoder already does the stereo conversion.
   const stereo = [audio, narration, clickVolume].filter(Boolean).length > 1 ? `,${STEREO}` : ''
