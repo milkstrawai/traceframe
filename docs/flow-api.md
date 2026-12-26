@@ -17,7 +17,9 @@ Traceframe runs a JavaScript module for each recorded flow. See the [recording g
 
 ## Helpers
 
-The default function receives a Playwright `page`, an `AbortSignal` named `signal`, and these helpers. Await every helper except `mark()`.
+The default function receives a Playwright `page`, an `AbortSignal` named `signal`, and these helpers. Await every helper except `mark()`. Missing an `await` between steps can make them overlap.
+
+When the flow returns, Traceframe waits for any helpers still running, within the flow timeout. This keeps a forgotten final click or spoken line in the video. It also means that a helper that loses a `Promise.race()` can extend the recording. Use Playwright’s own timeout options when waiting for a page event.
 
 | Helper | Effect |
 | --- | --- |

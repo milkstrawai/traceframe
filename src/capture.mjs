@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { setTimeout as delay } from 'node:timers/promises'
+import { setImmediate, setTimeout as delay } from 'node:timers/promises'
 
 import { runFiles } from './config.mjs'
 import { alignDrags } from './cursor.mjs'
@@ -35,9 +35,9 @@ export function reservePage(page) {
 
 // `voice`, when narrated, resolves to the narration (narration.mjs) while the browser opens; a voice that fails stops
 // the take before it starts.
-export async function captureFlow({ config, flow, directory, page, voice, signal: callerSignal }) {
+export async function captureFlow({ config, flow, directory, page, voice, signal: callerSignal, flowErrors }) {
   const captureErrors = new AbortController()
-  const signal = callerSignal ? AbortSignal.any([callerSignal, captureErrors.signal]) : captureErrors.signal
+  const signal = AbortSignal.any([callerSignal, flowErrors, captureErrors.signal].filter(Boolean))
   voice?.catch(error => captureErrors.abort(error))
   let narration
   const files = runFiles(directory)
@@ -55,6 +55,8 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
   let heartbeat
   const reservations = new Map()
   const pageMessages = collectPageMessages()
+  const helperCalls = new WeakMap()
+  const presses = new Set()
   const navigations = []
   let subscriptionId = 0
   let subscription
@@ -71,6 +73,12 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
   }
   function pageClosed(cause) {
     return new TraceframeError('The recorded page closed before the take ended. Keep it open, or call switchPage() with a page that stays open.', { code: 'PAGE_CLOSED', cause })
+  }
+  function flowFailure(error) {
+    if (error instanceof TraceframeError) return error
+    const message = publicMessage(error)
+    if (page.isClosed() && message.includes('Target page, context or browser has been closed')) return pageClosed(error)
+    return new TraceframeError(message, { code: 'FLOW_FAILED', cause: error })
   }
   async function stopSubscription({ allowClosed = false } = {}) {
     const previous = subscription
@@ -193,7 +201,7 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     }
     async function switchTo(next, pointer, flowSignal) {
       flowSignal.throwIfAborted()
-      if (trace.end !== undefined || transition) throw new TraceframeError('Await each switchPage() inside the flow.', { code: 'INVALID_FLOW' })
+      if (transition) throw new TraceframeError('Await each switchPage() inside the flow.', { code: 'INVALID_FLOW' })
       if (!next || next.context?.() !== initialPage.context() || next.isClosed()) {
         throw new TraceframeError('switchPage() needs an open page in the same browser context.', { code: 'INVALID_FLOW' })
       }
@@ -228,19 +236,23 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     }
     await withDeadline(
       async (flowSignal) => {
+        const finished = new AbortController()
         try {
-          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, autoZoom: config.autoZoom, signal: flowSignal, narration, captions: flow.voice?.captions, switchTo, stats })
+          const api = createFlowApi({ page, trace, clock, viewport: config.viewport, autoZoom: config.autoZoom,
+            signal: AbortSignal.any([flowSignal, finished.signal]), narration, captions: flow.voice?.captions, switchTo, stats, presses })
+          const finishHelpers = trackHelpers(api, helperCalls, error => captureErrors.abort(flowFailure(error)))
           const result = flow.run({ page, signal: flowSignal, ...api })
-          // A synchronous flow must close its marks before queued microtasks run.
+          // Close marks before any microtasks queued by a synchronous flow.
           if (typeof result?.then === 'function') await result
+          await finishHelpers()
           if (transition) await transition
         } catch (error) {
-          if (flowSignal.aborted || error instanceof TraceframeError) throw error
-          const message = publicMessage(error)
-          if (page.isClosed() && message.includes('Target page, context or browser has been closed')) throw pageClosed(error)
-          throw new TraceframeError(message, { code: 'FLOW_FAILED', cause: error })
+          if (flowSignal.aborted) throw error
+          throw flowFailure(error)
         } finally {
           trace.end = secondsSince(clock)
+          // Stop outstanding actions on failure and prevent late actions on a caller's page.
+          finished.abort()
         }
       },
       config.flowTimeout * 1000,
@@ -280,8 +292,11 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       config.runDirectory && page && !callerSignal?.aborted ? saveFailureScreenshot(page, files.screenshot, callerSignal) : undefined,
     ])
     if (callerSignal?.aborted) throw callerSignal.reason
-    throw await addDiagnostics(failure, { flow: config.flow, recordingTime, ...(messages.length && { pageMessages: messages }), capturePath, screenshotPath })
+    throw await addDiagnostics(failure, { flow: config.flow, helperCalls, recordingTime, ...(messages.length && { pageMessages: messages }), capturePath, screenshotPath })
   } finally {
+    // A press already sent to Chromium must release the button before the caller
+    // gets its page back. A stalled browser must not hold cleanup open indefinitely.
+    if (!browser && presses.size) await Promise.race([Promise.allSettled(presses), delay(2_000, undefined, { ref: false })])
     for (const release of reservations.values()) release()
     pageMessages.stop()
     clearInterval(heartbeat)
@@ -290,6 +305,49 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     if (browser) {
       if (failed) await browser.close().catch(() => {})
       else await browser.close()
+    }
+  }
+}
+
+// Ordinary await consumes a native promise without calling .then(). A subclass
+// lets us distinguish failures the flow already handled from forgotten actions.
+// Only the latter should fail the recording when the flow returns.
+function trackHelpers(api, helperCalls, onFailure) {
+  const pending = new Set()
+  class Action extends Promise {
+    static get [Symbol.species]() { return Promise }
+    then(...args) {
+      this.observed = true
+      return super.then(...args)
+    }
+    track() {
+      // Promise adoption can drop the caller from the stack. Keep the innermost
+      // helper's location when a surrounding say() rethrows the same error.
+      const site = new Error()
+      const settled = super.then(undefined, async error => {
+        if (error instanceof Error && !helperCalls.has(error)) helperCalls.set(error, site)
+        // Give await and catch handlers this turn before failing the take.
+        if (!this.observed) await setImmediate()
+        if (!this.observed) onFailure(error)
+      })
+      pending.add(settled)
+      settled.then(() => pending.delete(settled))
+      return this
+    }
+  }
+  let returned = false
+  for (const [name, run] of Object.entries(api)) {
+    if (name === 'mark') api.mark = name => { if (!returned) run(name) }
+    else api[name] = (...args) => Action.resolve(run(...args)).track()
+  }
+  return async () => {
+    returned = true
+    // A final say() or a .then() can start more actions. Wait on the tracking
+    // promises so our own await doesn't count as the flow handling a failure.
+    while (pending.size) {
+      await Promise.all(pending)
+      // Let nested async functions resume and start their next helper.
+      await setImmediate()
     }
   }
 }

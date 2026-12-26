@@ -8,7 +8,7 @@ import { graphicsAdvice } from './browser.mjs'
 import { silentOverlays } from './captions.mjs'
 import { captureFlow, reservePage } from './capture.mjs'
 import { STALL_MS } from './capture-stats.mjs'
-import { addDiagnostics, retainedFile, saveFailure } from './diagnostics.mjs'
+import { addDiagnostics, publicMessage, retainedFile, saveFailure } from './diagnostics.mjs'
 import { probeAudio, probeFfmpeg } from './ffmpeg.mjs'
 import { createFlow, loadFlow } from './flow.mjs'
 import { loadingFlashes, pageChanges } from './page-changes.mjs'
@@ -19,14 +19,35 @@ import { startVoice } from './voice.mjs'
 
 const { version } = createRequire(import.meta.url)('../package.json')
 
-export async function record(options = {}) {
+// Only the CLI and the single-take scene worker own their Node process or thread.
+// A forgotten Playwright wait can reject even as the browser closes. Let the normal
+// failure path finish the capture and clean up, keeping any earlier flow error.
+export async function recordCommand(options) {
+  const failed = new AbortController()
+  function onRejection(cause) {
+    const detail = cause instanceof Error || typeof cause === 'string' ? `: ${publicMessage(cause)}` : '.'
+    failed.abort(new TraceframeError(`Unhandled rejection in the flow. Check for a missing await${detail}`, { code: 'FLOW_FAILED', cause }))
+  }
+  process.on('unhandledRejection', onRejection)
+  try {
+    return await recordFile(options, failed.signal)
+  } finally {
+    process.off('unhandledRejection', onRejection)
+  }
+}
+
+export function record(options = {}) {
+  return recordFile(options)
+}
+
+async function recordFile(options, flowErrors) {
   const { signal } = options
   signal?.throwIfAborted()
   const config = createConfig(options)
   const flow = await loadFlow(config.flow, config.viewport).catch(async (error) => {
     throw await addDiagnostics(error, { flow: config.flow })
   })
-  return recordFlow({ config, flow, signal })
+  return recordFlow({ config, flow, signal, flowErrors })
 }
 
 export async function recordPage(options = {}) {
@@ -42,7 +63,8 @@ export async function recordPage(options = {}) {
   }
 }
 
-async function recordFlow({ config, flow, signal, page }) {
+async function recordFlow({ config, flow, signal: callerSignal, flowErrors, page }) {
+  const signal = flowErrors ? AbortSignal.any([callerSignal, flowErrors].filter(Boolean)) : callerSignal
   config.onProgress?.({ phase: 'startup' })
   const ffmpeg = await probeFfmpeg({ audio: Boolean(config.audio || flow.voice || config.clickVolume), autoZoom: config.autoZoom, signal }).catch(error => {
     signal?.throwIfAborted()
@@ -67,7 +89,8 @@ async function recordFlow({ config, flow, signal, page }) {
     if (flow.voice) config.onProgress?.({ phase: 'voice' })
     config.onProgress?.({ phase: 'prepare' })
     if (flow.voice) voice = startVoice({ executablePath: config.browser ?? process.env.CHROME_PATH, signal: signal ? AbortSignal.any([signal, voiceStop.signal]) : voiceStop.signal })
-    capture = await captureFlow({ config, flow, directory, signal, page, voice })
+    capture = await captureFlow({ config, flow, directory, signal: callerSignal, flowErrors, page, voice })
+    signal?.throwIfAborted()
     narration = await voice
     const { rawPath, trace } = capture
     // Before the narration is written, so audio returned at its path is refused rather than overwritten.
@@ -126,13 +149,14 @@ async function recordFlow({ config, flow, signal, page }) {
   } catch (error) {
     failed = true
     voiceStop.abort()
-    if (signal?.aborted) throw signal.reason
-    if (config.runDirectory) {
-      // A capture failure comes with its diagnostics; a failure before or after capture gets them here.
-      if (!error?.diagnostics) await addDiagnostics(error, { flow: config.flow, capturePath: capture && await retainedFile(capture.rawPath) })
-      if (signal?.aborted) throw signal.reason
-      await saveFailure(error, runFiles(directory).failure)
+    callerSignal?.throwIfAborted()
+    // An event wait rejected by browser shutdown must not hide the failed step that left it waiting.
+    if (!error?.diagnostics && (config.runDirectory || flowErrors?.aborted)) {
+      if (flowErrors?.aborted) error = flowErrors.reason
+      await addDiagnostics(error, { flow: config.flow, capturePath: capture && config.runDirectory && await retainedFile(capture.rawPath) })
+      callerSignal?.throwIfAborted()
     }
+    if (config.runDirectory) await saveFailure(error, runFiles(directory).failure)
     throw error
   } finally {
     await (await voice?.catch(() => undefined))?.close()

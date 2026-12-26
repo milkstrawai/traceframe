@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { recordScenes } from '../src/index.mjs'
 import { encoderOptions } from '../src/config.mjs'
 import { runCommand, x264Args } from '../src/ffmpeg.mjs'
+import { withTemporaryDirectory } from './helpers.mjs'
 
 async function frameHashes(path) {
   const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-i', path, '-map', '0:v:0', '-f', 'framehash', '-'])
@@ -177,6 +178,23 @@ test('a recorded scene names itself in its warnings on stderr', async t => {
   // Only Traceframe's lines change. Other output keeps its bytes, including carriage returns, text that is not UTF-8
   // and a missing final newline.
   assert.match(stderr, /Step 1\rStep 2\rtraceframe: warned: A warning\.\ncaf\xe9 Other output$/)
+})
+
+test('a scene reports a promise its flow did not await and removes its temporary files', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'traceframe-scene-promise-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const temp = join(dir, 'temp'), flow = join(dir, 'flow.mjs'), manifest = join(dir, 'scenes.json')
+  await mkdir(temp)
+  await writeFile(flow, "export default async ({ page, wait }) => { page.waitForEvent('download'); await wait(0.1) }")
+  await writeFile(manifest, JSON.stringify({ defaults: { preset: 'draft', viewportWidth: 160, viewportHeight: 120 },
+    scenes: [{ id: 'one', title: 'One', record: { url: 'data:text/html,Page', flow: 'flow.mjs' } }] }))
+  await withTemporaryDirectory(temp, () => assert.rejects(recordScenes({ manifest }), error => {
+    assert.equal(error.code, 'FLOW_FAILED')
+    assert.match(error.message, /missing await: page\.waitForEvent/)
+    assert.equal(error.diagnostics.flowLocations[0].file, flow)
+    return true
+  }))
+  assert.deepEqual(await readdir(temp), [])
 })
 
 test('cuts named waits on frame boundaries and holds the last kept picture', async t => {

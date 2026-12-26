@@ -90,7 +90,7 @@ export function secondsSince(clock) {
 }
 
 // With `narration` (narration.mjs), the helpers include say().
-export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, signal, narration, captions, switchTo, stats }) {
+export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, signal, narration, captions, switchTo, stats, presses }) {
   let pointer = trace.initialPointer
   const sleep = (milliseconds) => delay(milliseconds, undefined, { signal })
 
@@ -233,6 +233,12 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     return approach(preparePress, line?.signal, true)
   }
 
+  // A modified click or shortcut is still in progress until all its keys are up.
+  async function trackPress(press) {
+    presses?.add(press)
+    try { return await press } finally { presses?.delete(press) }
+  }
+
   async function holdButton(action, { dragWatcher, ...options } = {}) {
     const { mouse } = page
     const at = secondsSince(clock)
@@ -290,14 +296,14 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       if (zoom === false) trace.transitions.push({ start, end: press.releasedAt })
       return press
     }
-    const at = await withModifiers(page.keyboard, keys, async () => {
+    const at = await trackPress(withModifiers(page.keyboard, keys, async () => {
       const first = await sendPress(1, dwellAt)
       if (clickCount === 2) {
         await delay(80, undefined, { signal: line.signal ?? signal })
         await sendPress(2, first.releasedAt)
       }
       return first.at
-    })
+    }))
     const action = button === 'right' ? 'Right-click' : clickCount === 2 ? 'Double-click' : 'Click'
     if (keys.length || action !== 'Click') trace.badges.push({ at, keys: keyNames(keys, action) })
     return at
@@ -328,14 +334,14 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
         throw new TraceframeError('press() needs a shortcut such as Control+k or a command key such as Escape. Use type() for text.', { code: 'INVALID_FLOW' })
       }
       signal?.throwIfAborted()
-      await withModifiers(page.keyboard, keys, async () => {
+      await trackPress(withModifiers(page.keyboard, keys, async () => {
         signal?.throwIfAborted()
         const at = secondsSince(clock)
         // Playwright sends the supplied character verbatim, even with Shift down.
         const letter = keys.includes('Shift') ? key.toUpperCase() : key.toLowerCase()
         await page.keyboard.press(key.length === 1 ? letter : key)
         trace.badges.push({ at, keys: keyNames(keys, key), keyboard: true })
-      })
+      }))
     },
     type: withHandles(async (handles, locator, text, { delay = 80 } = {}) => {
       if (typeof locator?.elementHandle !== 'function' || typeof text !== 'string' ||
@@ -395,11 +401,11 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       const watcher = await element.evaluateHandle(watchDrag)
       handles.push(watcher)
       try {
-        const timing = await holdButton(async () => {
+        const timing = await trackPress(holdButton(async () => {
           trace.targets.push({ at: secondsSince(clock), box: drop.box })
           await movePointer(drop.point, seconds, { drag: true })
           await sleep(PRESS_HOLD_MS)
-        }, { dragWatcher: watcher })
+        }, { dragWatcher: watcher }))
         trace.drags.push({ dwellAt, ...timing })
       } finally {
         await watcher.evaluate(w => w.stop()).catch(() => {})

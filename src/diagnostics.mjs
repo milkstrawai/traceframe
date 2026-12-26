@@ -9,7 +9,7 @@ const PAGE_MESSAGES = 5
 const MESSAGE_LENGTH = 500
 
 // Only report the supplied flow's locations, never the rest of a stack or error object.
-export async function addDiagnostics(error, { flow, ...details }) {
+export async function addDiagnostics(error, { flow, helperCalls, ...details }) {
   if (!(error instanceof Error)) return error
   try {
     const flowLocations = []
@@ -22,7 +22,7 @@ export async function addDiagnostics(error, { flow, ...details }) {
       const seenLocations = new Set()
       for (let current = error; current instanceof Error && !seenErrors.has(current); current = current.cause) {
         seenErrors.add(current)
-        for (const frame of String(current.stack ?? '').split('\n')) {
+        for (const frame of [current.stack, helperCalls?.get(current)?.stack].join('\n').split('\n')) {
           const match = frame.match(location)
           if (!match || seenLocations.has(`${match[2]}:${match[3]}`)) continue
           seenLocations.add(`${match[2]}:${match[3]}`)

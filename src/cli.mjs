@@ -8,7 +8,7 @@ import { LIMITS } from './flow.mjs'
 import { formatFailure } from './diagnostics.mjs'
 import { reviewTake } from './review.mjs'
 import { recordScenes } from './scenes.mjs'
-import { record } from './record.mjs'
+import { recordCommand } from './record.mjs'
 import { PHONON_VERSION, prepareVoice } from './voice.mjs'
 
 const { version: VERSION } = createRequire(import.meta.url)('../package.json')
@@ -96,8 +96,8 @@ try {
     process.stderr.write('traceframe: Recording was interrupted.\n')
     process.exitCode = SIGNAL_EXIT_CODES[interruptedBy]
   } else {
-    process.stderr.write(formatFailure(error))
-    process.exitCode = 1
+    // A failed flow may have left a timer running. Exit once the diagnostic has flushed.
+    process.stderr.write(formatFailure(error), () => process.exit(1))
   }
 }
 
@@ -131,7 +131,7 @@ async function main() {
   const parsed = parseCommand(args)
   if (parsed.help) return process.stdout.write(HELP)
   if (parsed.version) return process.stdout.write(`${VERSION}\n`)
-  const summary = await record({ ...parsed.options, onProgress: parsed.options.progress ? showProgress : undefined, signal: interruption.signal })
+  const summary = await recordCommand({ ...parsed.options, onProgress: parsed.options.progress ? showProgress : undefined, signal: interruption.signal })
   process.stdout.write(`${JSON.stringify(summary)}\n`)
 }
 
