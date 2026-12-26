@@ -137,7 +137,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
   const moveTo = async (locator, duration, name, handles, { arriveAt, signal: moveSignal = signal } = {}) => {
     checkPage(locator)
     const seconds = durationSeconds(duration ?? MOVE_SECONDS, `${name} duration`)
-    const target = await findTarget(locator, moveSignal, handles)
+    let target = await findTarget(locator, moveSignal, handles)
     const at = secondsSince(clock)
     const text = name !== 'drag' && target.box.width >= 120
     const aim = await aimPoint(target, text)
@@ -148,20 +148,38 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     }
     let { point } = aim
     if (!insideViewport(point, viewport)) {
-      const revealed = await reveal(target.element, locator, moveSignal, handles, text)
+      target = await reveal(target.element, locator, moveSignal, handles, text)
       trace.transitions.push({ start: at, end: secondsSince(clock) })
-      if (!revealed.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
-      point = revealed.point
+      if (!target.visible) throw new TraceframeError(`${locator} could not be revealed by scrolling.`, { code: 'FLOW_TARGET_OUTSIDE_VIEWPORT' })
+      point = target.point
     }
     // A word cue can leave less than a full move after locating or revealing the target.
     const travel = arriveAt === undefined ? seconds : Math.min(seconds, Math.max(MOVE_SAMPLE_MS / 1000, arriveAt - secondsSince(clock)))
     await movePointer(point, travel, { signal: moveSignal })
     const after = await locator.boundingBox({ signal: moveSignal })
     if (!after || !pointInsideBox(point, after)) {
+      // The locator follows navigation, the original handle does not. If it is
+      // stale, let approach() re-aim. An ordinary moving hover still fails.
+      if (name === 'hover' && after && !await target.element.evaluate(node => node.isConnected)) {
+        throw new TraceframeError(`${locator} was replaced while the pointer was arriving.`, { code: 'FLOW_TARGET_REPLACED' })
+      }
       throw new TraceframeError(`${locator} moved while the pointer was arriving.`, { code: 'FLOW_TARGET_MOVED' })
     }
     trace.targets.push({ at, box: after })
     return point
+  }
+
+  // A navigation can land between finding a target and using it. Re-aim once, including
+  // for spoken cues, but never repeat a press or any part of a drag after mouse-down.
+  async function approach(action, lineSignal, press = false) {
+    try {
+      return await action()
+    } catch (error) {
+      if (!(press && error.code === 'FLOW_TARGET_MOVED') && !replacedTarget(error)) throw error
+      signal?.throwIfAborted()
+      lineSignal?.throwIfAborted()
+      return action()
+    }
   }
 
   // Reject bad arguments before approaching the source. That approach can scroll the page,
@@ -188,7 +206,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     return { point, box: target.box }
   }
 
-  async function readyToPress(handles, locator, name, { duration, dwell, to, zoom }, line) {
+  async function readyToPress(handles, locator, name, { duration, dwell, to, zoom, modifiers, clickCount }, line) {
     const pause = durationSeconds(dwell ?? DWELL_SECONDS, `${name} dwell`, { allowZero: true })
     const destination = name === 'drag' ? dragDestination(to) : undefined
     async function preparePress() {
@@ -204,14 +222,15 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       })
       const drop = destination?.locator ? await dropTarget(destination.locator, handles) : destination
       const { context, box } = await assertReceivesPointer(element, locator, point, handles, { autoZoom: autoZoom && zoom !== false && !drop })
-      return { point, element, context, box, dwellAt, drop }
+      // A modifier or first click can put a different control inside the very same row.
+      let sameReceiver
+      if (modifiers?.length || clickCount === 2) {
+        sameReceiver = await element.evaluateHandle(watchReceiver, { ...relativePoint(point, box), controls: CONTROLS })
+        handles.push(sameReceiver)
+      }
+      return { point, element, context, sameReceiver, dwellAt, drop }
     }
-    return preparePress().catch(error => {
-      signal?.throwIfAborted()
-      line?.signal?.throwIfAborted()
-      if (error.code !== 'FLOW_TARGET_MOVED') throw error
-      return preparePress()
-    })
+    return approach(preparePress, line?.signal, true)
   }
 
   async function holdButton(action, { dragWatcher, ...options } = {}) {
@@ -243,13 +262,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     }
     const keys = modifierKeys(modifiers)
     assertBelowLimit(trace.clicks, LIMITS.maxClicks, 'click', clickCount)
-    const { point, element, context, box, dwellAt } = await readyToPress(handles, locator, 'click', options, line)
-    // A modifier or first click can put a different control inside the very same row.
-    let sameReceiver
-    if (keys.length || clickCount === 2) {
-      sameReceiver = await element.evaluateHandle(watchReceiver, { ...relativePoint(point, box), controls: CONTROLS })
-      handles.push(sameReceiver)
-    }
+    const { point, element, context, sameReceiver, dwellAt } = await readyToPress(handles, locator, 'click', options, line)
     line.signal?.throwIfAborted()
     async function checkPressed() {
       // A press style such as :active { scale: 0.95 } can shrink the target out from under a pointer near its edge.
@@ -299,7 +312,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
       return page
     },
     hover: withHandles(async (handles, locator, options = {}) => {
-      await moveTo(locator, options.duration, 'hover', handles)
+      await approach(() => moveTo(locator, options.duration, 'hover', handles))
     }),
     async click(locator, options) {
       await clickTarget(locator, options)
@@ -450,7 +463,8 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
     },
     say: narration?.narrator({
       clock, signal, click: clickTarget, captions, checkPage,
-      point: withHandles((handles, locator, arriveAt, signal) => moveTo(locator, undefined, 'hover', handles, { arriveAt, signal })),
+      point: withHandles((handles, locator, arriveAt, signal) =>
+        approach(() => moveTo(locator, undefined, 'hover', handles, { arriveAt, signal }), signal)),
     }) ?? (async () => {
       throw new TraceframeError('say() needs voice: export voice = true from the flow file, or pass voice: true to recordPage.', { code: 'INVALID_FLOW' })
     }),
@@ -508,6 +522,15 @@ function durationSeconds(value, name, { allowZero = false } = {}) {
     throw new TraceframeError(`The ${name} must be ${range} ${LIMITS.maxActionDuration} seconds.`, { code: 'INVALID_FLOW' })
   }
   return value
+}
+
+// Playwright reports a stale handle differently depending on which operation met the new document.
+function replacedTarget(error) {
+  if (error?.code === 'FLOW_TARGET_REPLACED') return true
+  const message = error?.message ?? ''
+  return /^[\w.]+: (?:Execution context was destroyed|Element is not attached to the DOM|Protocol error \(DOM\.describeNode\): Cannot find context with specified id)/.test(message)
+    || /^[\w.]+: (?:JSHandles can be evaluated only in the context they were created|Unable to adopt element handle from a different document)/.test(message)
+    || /^[\w.]+: Frame (?:was|has been) detached\b/i.test(message)
 }
 
 // Playwright reports a wait that ran out of time as a TimeoutError; name what the flow was waiting for instead.
@@ -641,11 +664,7 @@ async function alignScrollTarget(locator, signal, handles, block, duration, meas
       if (locator.page().isClosed()) throw error
       // An iframe can detach before ownerFrame() resolves, retain its Frame across a reload,
       // or stay mounted while the locator moves to a different document.
-      const message = error?.message ?? ''
-      const detached = (element && !frame) || frame?.isDetached() || /^[\w.]+: Frame (?:was|has been) detached\b/i.test(message)
-      const reloaded = /^[\w.]+: (?:Execution context was destroyed|Protocol error \(DOM\.describeNode\): Cannot find context with specified id)/.test(message)
-      const staleHandle = /^[\w.]+: (?:JSHandles can be evaluated only in the context they were created|Unable to adopt element handle from a different document)/.test(message)
-      if (!detached && !reloaded && !staleHandle) throw error
+      if (!(element && !frame) && !frame?.isDetached() && !replacedTarget(error)) throw error
     }
   }
   signal?.throwIfAborted()
@@ -917,7 +936,8 @@ async function assertReceivesPointer(element, locator, point, handles, { autoZoo
   if (!box || !pointInsideBox(point, box)) {
     throw new TraceframeError(`${locator} moved before the press.`, { code: 'FLOW_TARGET_MOVED' })
   }
-  const hit = await element.evaluate((target, { x, y, autoZoom, box, sameReceiver }) => {
+  // Check the target last. Its frame can survive a navigation with a new document.
+  const hit = await framesReceivePointer(element, point, handles) && await element.evaluate((target, { x, y, autoZoom, box, sameReceiver }) => {
     const rect = target.getBoundingClientRect()
     const px = rect.left + x * rect.width, py = rect.top + y * rect.height
     if (sameReceiver && !sameReceiver(px, py)) return false
@@ -939,7 +959,7 @@ async function assertReceivesPointer(element, locator, point, handles, { autoZoo
       width: bounds.width * sx, height: bounds.height * sy,
     } }
   }, { ...relativePoint(point, box), autoZoom, box, sameReceiver })
-  if (!hit || !(await framesReceivePointer(element, point, handles))) {
+  if (!hit) {
     if (sameReceiver) throw new TraceframeError(`The control under the pointer changed before pressing ${locator}.`, { code: 'FLOW_TARGET_OBSCURED' })
     throw new TraceframeError(`${locator} is covered at the pointer location. If a dialog or toast covers it, wait until it closes. If a panel clips it or a sticky header or bar covers it, call scroll() on the target first.`, { code: 'FLOW_TARGET_OBSCURED' })
   }

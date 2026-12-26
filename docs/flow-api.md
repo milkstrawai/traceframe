@@ -42,6 +42,7 @@ Use Traceframe’s pointer helpers for visible movement and click pulses. Direct
 
 - Moving takes 0.5 seconds by default. Set `duration` to change it. On wide elements such as headings, cells and buttons, `hover`, `click` and word cues aim at the first visible label when the center would land in empty space. For rows with nested controls, target the specific button or link. The helpers skip the move when the pointer is already on the label or, for other targets, inside the target’s box.
 - `click` waits for the target to be enabled and pauses on it for `dwell` (default 0.25 seconds). If it moves during approach or dwell, Traceframe aims once more. It never retries a press after mouse-down.
+- If navigation invalidates a target during a click approach, hover or scroll, Traceframe looks it up again. Use a locator that uniquely identifies the intended control on the destination page.
 - Await each pointer helper. If another Traceframe helper moves the pointer or switches pages before a press, the click stops. Direct Playwright mouse movements bypass this check.
 - A covered click fails with `FLOW_TARGET_OBSCURED`. `hover` doesn’t check for covers. Wait for a dialog to close or [scroll the target clear](recording-flows.md#reveal-a-clipped-target).
 
