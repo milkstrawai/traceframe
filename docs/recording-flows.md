@@ -340,9 +340,11 @@ Start listening for the popup before clicking, then switch to the new page in th
 
 ```js
 export default async function ({ page, click, switchPage, wait }) {
-  const opened = page.waitForEvent('popup')
-  await click(page.getByRole('button', { name: 'Open preview' }))
-  const preview = await switchPage(await opened)
+  const [popup] = await Promise.all([
+    page.waitForEvent('popup'),
+    click(page.getByRole('button', { name: 'Open preview' })),
+  ])
+  const preview = await switchPage(popup)
   await click(preview.getByRole('button', { name: 'Save' }))
   await switchPage(page)
   await page.getByText('Saved', { exact: true }).waitFor()
@@ -351,6 +353,10 @@ export default async function ({ page, click, switchPage, wait }) {
 ```
 
 The pointer and clock carry over. The last picture stays on screen until the new page sends a frame. Switch back explicitly even if the popup closes.
+
+If the popup opens at a different size, call `await popup.setViewportSize(page.viewportSize())` before switching. Traceframe gives Chromium up to two seconds to replace a stale frame from before the resize. Keep the viewport fixed once recording starts on that tab.
+
+To open a tab yourself, use `await page.context().newPage()`, load the page, then switch to it. With `recordPage()`, create your original page through `browser.newContext()` and `context.newPage()` so the context can own multiple tabs.
 
 ### Point to items by name
 

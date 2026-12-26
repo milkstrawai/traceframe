@@ -176,6 +176,23 @@ export default async ({ wait }) => { await wait(0.1) }`
   })
 })
 
+test('a flow can open another tab and an undersized popup, and record both', { timeout: 60_000 }, async () => {
+  const source = `export default async ({ page, switchPage, wait }) => {
+  const tab = await page.context().newPage()
+  await tab.goto(page.url())
+  await switchPage(tab)
+  const opened = tab.waitForEvent('popup')
+  await tab.evaluate(() => { window.open('about:blank', '', 'width=300,height=200') })
+  const popup = await opened
+  await popup.setViewportSize(page.viewportSize())
+  await switchPage(popup)
+  await wait(0.1)
+}`
+  await withRecording(source, async ({ options }) => {
+    assert.ok((await record({ ...options, preset: 'draft' })).duration > 0)
+  })
+})
+
 test('aborting during the flow stops a pending wait and removes temporary files', { timeout: 60_000 }, async () => {
   const flow = `${markStarted}export default async ({ page }) => { markStarted(); await page.getByRole('button', { name: 'Never' }).waitFor() }\n`
   await withRecording(flow, async ({ options, fixtures, temp, outputDirectory }) => {

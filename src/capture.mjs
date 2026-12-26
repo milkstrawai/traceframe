@@ -13,6 +13,7 @@ import { raceAbort, withDeadline } from './deadline.mjs'
 
 const PLAYWRIGHT_DEFAULT_TIMEOUT = 30_000
 const FIRST_FRAME_TIMEOUT = 10_000
+const RESIZE_TIMEOUT = 2_000
 const GEOMETRY_CHECK_TIMEOUT = 10_000
 const FAILURE_SCREENSHOT_TIMEOUT = 5_000
 const PICTURE_TIMEOUT = 2_000
@@ -101,7 +102,10 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
     if (browser) {
       // A browser launch cannot be interrupted, so check before creating the page and again before navigation.
       signal.throwIfAborted()
-      page = await browser.newPage({ viewport: config.viewport, deviceScaleFactor: config.scale, storageState: config.storageState })
+      // A page from browser.newPage() would not let the flow open another tab beside it.
+      const context = await browser.newContext({ viewport: config.viewport, deviceScaleFactor: config.scale, storageState: config.storageState })
+      signal.throwIfAborted()
+      page = await context.newPage()
       pageMessages.watch(page)
       signal.throwIfAborted()
       await raceAbort(waitForReady(page, flow, config, signal), signal)
@@ -122,15 +126,20 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
       // Frames from the outgoing tab can arrive after the first frame from the new tab.
       const source = ++subscriptionId
       const firstFrame = Promise.withResolvers()
-      let firstSize, newest
+      const expected = expectedSize(config)
+      let resizeTimer, firstAt, newest
       function append(frame, recovered = false) {
         const size = frameSize(frame)
-        firstFrame.resolve(frame)
-        firstSize ??= size
-        if (!sameSize(size, firstSize)) {
-          captureErrors.abort(new TraceframeError(`Screencast frames changed size during recording, from ${describeSize(firstSize)} to ${describeSize(size)}. Keep the page geometry fixed while recording.`, { code: 'CAPTURE_SIZE_CHANGED' }))
+        if (!sameSize(size, expected)) {
+          // Chromium can still send the old viewport just after a popup was resized.
+          // Wait once for the new size, without writing the stale picture into the take.
+          if (!newest) resizeTimer ??= setTimeout(firstFrame.resolve, RESIZE_TIMEOUT, frame).unref()
+          else if (frame.timestamp >= firstAt) captureErrors.abort(new TraceframeError(`Screencast frames changed size during recording, from ${describeSize(expected)} to ${describeSize(size)}. Keep the page geometry fixed while recording.`, { code: 'CAPTURE_SIZE_CHANGED' }))
           return
         }
+        // An older JPEG can finish encoding after the first frame at the correct size.
+        firstAt ??= frame.timestamp
+        firstFrame.resolve(frame)
         // A resized viewport can produce the same scaled JPEG, so always check geometry first.
         if (recovered && (frame.timestamp < newest.timestamp || frame.data.equals(newest.data))) return
         // A fresh picture can catch motion partway through. Check again until it settles or the take ends.
@@ -172,9 +181,9 @@ export async function captureFlow({ config, flow, directory, page, voice, signal
         FIRST_FRAME_TIMEOUT,
         new TraceframeError(`No screencast frame arrived within ${FIRST_FRAME_TIMEOUT / 1000} seconds.`, { code: 'FIRST_FRAME_TIMEOUT' }),
         actionSignal,
-      )
-      clock ??= frame.timestamp
+      ).finally(() => clearTimeout(resizeTimer))
       assertFrameSize(frame, config)
+      clock ??= frame.timestamp
       if (!config.keepLoadingFlashes) target.on('framenavigated', onNavigation)
     }
     await subscribe(page, signal)
@@ -329,10 +338,14 @@ function describeSize({ width, height, viewportWidth, viewportHeight }) {
   return `${width === undefined ? 'an unreadable JPEG' : `${width}×${height}`} for a ${viewportWidth}×${viewportHeight} viewport`
 }
 
+function expectedSize({ video, viewport }) {
+  return { width: video.width, height: video.height, viewportWidth: viewport.width, viewportHeight: viewport.height }
+}
+
 function assertFrameSize(frame, config) {
   // Check the exported JPEG dimensions; deviceScaleFactor alone is insufficient.
   const size = frameSize(frame)
-  const expected = { width: config.video.width, height: config.video.height, viewportWidth: config.viewport.width, viewportHeight: config.viewport.height }
+  const expected = expectedSize(config)
   if (!sameSize(size, expected)) {
     const scaleHint = config.scale === 2 ? ' For scale 2, launch Chromium with --force-device-scale-factor=2; deviceScaleFactor alone is insufficient.' : ''
     throw new TraceframeError(`Screencast frames are ${describeSize(size)}; expected ${describeSize(expected)}. Keep the viewport fixed and use the page exclusively for this recording.${scaleHint}`, { code: 'CAPTURE_SIZE_MISMATCH' })

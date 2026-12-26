@@ -436,6 +436,21 @@ test('downscaled frames cannot hide a changed page viewport', { timeout: 30_000 
   })
 })
 
+test('a first picture in the size from before a resize does not fail the recording', { timeout: 30_000 }, async () => {
+  await withPage(async ({ page, options }) => {
+    const start = page.screencast.start.bind(page.screencast)
+    page.screencast.start = async (settings) => {
+      const first = Promise.withResolvers()
+      await start({ ...settings, size: { width: 160, height: 120 }, onFrame(frame) { first.resolve(); return settings.onFrame(frame) } })
+      await first.promise
+      await page.screencast.stop()
+      return start(settings)
+    }
+    await recordPage({ ...options, flow: ({ wait }) => wait(0.1) })
+    await checkVideo(options.output, viewport.width, viewport.height)
+  })
+})
+
 test('callback failures retain diagnostic artifacts without a flow filename and allow reuse', { timeout: 30_000 }, async () => {
   await withPage(async ({ page, directory, options }) => {
     const problem = new Error('expected Saved')
