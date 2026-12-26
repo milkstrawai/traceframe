@@ -16,10 +16,12 @@ node src/cli.mjs --help
 
 | Command | What it checks |
 | --- | --- |
-| `npm test -- --test-concurrency=2` | Unit and integration tests, including browser capture and FFmpeg |
+| `npm test` | Unit and integration tests, including browser capture and FFmpeg |
 | `npm run test:smoke` | A draft recording of the local fixture |
 | `TRACEFRAME_PRESET=standard npm run test:smoke` | The same fixture at the default output size and frame rate (POSIX shell) |
 | `npm run test:package` | Pack, install, and run the published CLI and API in temporary directories |
+
+Test files run in parallel, and some tests check timing. On a small or busy computer, run `npm test -- --test-concurrency=2`, as CI does.
 
 After changing an SVG in `src/assets/`, run `npm run build:assets` to regenerate the 1× and 2× PNGs. Document new CLI options in the [command reference](docs/cli-and-api.md#record-options) and helpers in the [flow API](docs/flow-api.md#helpers).
 
