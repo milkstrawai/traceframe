@@ -40,6 +40,11 @@ test('rejects unsupported frame rates, negative post-roll lengths, and zero flow
   assert.throws(() => createConfig({ ...base, flowTimeout: 0 }), /Flow timeout must be more than 0 seconds/)
 })
 
+test('caps ready and flow timeouts at the longest whole-second Node timer', () => {
+  const { readyTimeout, flowTimeout } = createConfig({ ...base, readyTimeout: 1e7, flowTimeout: 1e7 })
+  for (const seconds of [readyTimeout, flowTimeout]) assert.equal(seconds, Math.floor((2 ** 31 - 1) / 1000))
+})
+
 test('rejects preset names that are not presets', () => {
   assert.throws(() => createConfig({ ...base, preset: 'constructor' }), /Unknown preset: constructor/)
 })

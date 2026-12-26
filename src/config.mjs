@@ -21,6 +21,8 @@ export const DEFAULTS = {
   encoderPreset: 'veryfast',
   encoderThreads: 0,
 }
+// Node's timers hold 2^31 - 1 milliseconds, about 25 days, and fire at once when given more.
+const LONGEST_TIMEOUT = 2_147_483
 // Browser and page setup that only record() does. recordPage() callers set up their own page, so it rejects these.
 const LAUNCH_OPTIONS = ['url', 'browser', 'gpu', 'storageState', 'readyTimeout', 'viewportWidth', 'viewportHeight', 'preset']
 
@@ -47,7 +49,7 @@ export function createConfig(options = {}) {
     storageState: options.storageState,
     browser: options.browser ?? process.env.CHROME_PATH,
     gpu,
-    readyTimeout,
+    readyTimeout: Math.min(readyTimeout, LONGEST_TIMEOUT),
   }
 }
 
@@ -112,7 +114,7 @@ function recordingConfig(options, viewport, defaults) {
     captureDiagnostics: options.captureDiagnostics ?? false,
     scale,
     postRoll,
-    flowTimeout,
+    flowTimeout: Math.min(flowTimeout, LONGEST_TIMEOUT),
     runDirectory,
   }
 }

@@ -292,7 +292,7 @@ test("places a take's sound by its timestamps, with silence where it has none", 
 })
 
 test('joins mixed encoder delays and single-frame edits on the frame clock', async t => {
-  const dir = await mkdtemp(join(tmpdir(), "traceframe-join-'"))
+  const dir = await mkdtemp(join(tmpdir(), "traceframe-join-'%20docs-"))
   t.after(() => rm(dir, { recursive: true, force: true }))
   const scenes = []
   for (const [id, color] of [['fast', 'red'], ['ultrafast', 'blue']]) {

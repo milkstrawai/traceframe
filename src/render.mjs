@@ -20,7 +20,7 @@ const TYPING_ORDER = [1, 4, 2, 5, 3, 6, 5, 3, 1, 2, 6, 4, 3, 2, 5, 1, 3, 6, 2, 4
 const DUCK = { below: 18, fade: 0.2, join: 1 }
 // Chromium's JPEGs use the BT.601 matrix, with BT.709 primaries and transfer like the video. Overlay images are RGB,
 // and take the video's matrix and range as they become 4:2:0.
-const BT709 = 'colorspace=ispace=bt470bg:iprimaries=bt709:itrc=bt709:all=bt709:format=yuv420p'
+const BT709 = 'colorspace=ispace=bt470bg:iprimaries=bt709:itrc=bt709:all=bt709:range=tv:format=yuv420p'
 const OVERLAY_COLORS = 'out_color_matrix=bt709:out_range=tv'
 
 // `audio` is the caller's { path, offset }, and `narration` the spoken track from the first frame: { path, spoken: [{ start, end }] }.
@@ -35,20 +35,22 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
   }
   const duck = audio && narration ? await duckUnderVoice(audio, narration, signal) : []
   const fades = config.hideIdleCursor ? cursorFades(trace, narration?.spoken ?? [], outputDuration, zooms) : []
-  const { captureGraph, script, audioScript, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, fps, audio, narration, duck, captions, zooms, hiddenFlashes,
+  const { captureGraph, script, audioScript, inputNames } = buildRenderFilters({ rawPath, trace, scale: config.scale, ...config.video, zoomBatchSize: ffmpeg.zoomBatchSize, audio, narration, duck, captions, zooms, hiddenFlashes,
     adaptiveCursor: config.adaptiveCursor, fades, clickVolume, overlayEofAction: ffmpeg.overlayEofAction })
   const hasAudio = Boolean(audioScript)
   await writeFile(filterPath, script)
   if (hasAudio) await writeFile(audioFilterPath, audioScript)
   const outputTemp = join(dirname(config.output), `.traceframe-${randomUUID()}.tmp.mp4`)
+  // FFmpeg 5–7 can mistake %20d in a directory name for an image sequence.
+  const still = ['-f', 'png_pipe', '-loop', '1', '-framerate', String(fps)]
   const inputs = {
     capture: captureGraph ? ['-f', 'lavfi', '-i', captureGraph] : ['-i', rawPath],
-    cursor: ['-loop', '1', '-framerate', String(fps), '-i', join(ASSETS, `cursor-${config.adaptiveCursor ? 'wide-' : ''}${config.scale}x.png`)],
-    pulse: ['-loop', '1', '-framerate', String(fps), '-t', String(CLICK.duration + 1 / fps), '-i', join(ASSETS, `click-pulse-${config.scale}x.png`)],
+    cursor: [...still, '-i', join(ASSETS, `cursor-${config.adaptiveCursor ? 'wide-' : ''}${config.scale}x.png`)],
+    pulse: [...still, '-t', String(CLICK.duration + 1 / fps), '-i', join(ASSETS, `click-pulse-${config.scale}x.png`)],
     audio: ['-i', audio?.path],
     narration: ['-i', narration?.path],
     clicks: ['-f', 's16le', '-ar', '48000', '-ac', '1', '-i', clickPath],
-    ...Object.fromEntries(captions.map((caption, index) => [`caption${index}`, ['-loop', '1', '-framerate', String(fps), '-t', String(number(caption.end - caption.start + 1 / fps)), '-i', caption.path]])),
+    ...Object.fromEntries(captions.map((caption, index) => [`caption${index}`, [...still, '-t', String(number(caption.end - caption.start + 1 / fps)), '-i', caption.path]])),
   }
   const args = [
     '-y', '-hide_banner', '-loglevel', 'error',
@@ -59,16 +61,13 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
     '-map', '[final]',
   ]
   if (hasAudio) args.push('-map', '[finalAudio]', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2')
-  if (captureGraph && ffmpeg.major === 5) {
-    // FFmpeg 5's lavfi input loses the source's chroma sample location.
-    const { stdout } = await runCommand('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=chroma_location', '-of', 'csv=p=0', rawPath], { signal })
-    const location = stdout.trim()
-    if (location && location !== 'unspecified' && location !== 'unknown') args.push('-chroma_sample_location', location)
-  }
   args.push(
     '-t', String(number(outputDuration)),
     '-r', String(fps),
     ...x264Args(config),
+    // JPEG chroma sits at the centre of each 2×2 block. Some FFmpeg versions and filters lose that, and takes with
+    // different headers cannot be joined by copying.
+    '-x264-params', 'chromaloc=1',
     '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
     '-g', String(fps * 2),
     '-movflags', '+faststart', outputTemp,
@@ -94,7 +93,7 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
 // Event times are seconds from the first frame of the raw video. Captions ({ path, start, end, x, y }) are images
 // placed in video pixels, fixed in the frame through camera moves. Under the narration, `duck` turns
 // the audio down by `cut` dB from `start` to `end`: [{ start, end, cut }].
-export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narration, duck = [], captions = [], zooms = [], hiddenFlashes = [],
+export function buildRenderFilters({ rawPath, trace, scale, width, height, fps, zoomBatchSize, audio, narration, duck = [], captions = [], zooms = [], hiddenFlashes = [],
   adaptiveCursor, fades = [], clickVolume, overlayEofAction }) {
   const { clicks, moves } = trace
   // The input arguments and the stream references in the graph must use the same order.
@@ -111,9 +110,9 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   const skip = hiddenFlashes.map(({ start, end }) =>
     `between(round(pts*${fps}/1000000),${outputFrame(start, fps)},${outputFrame(end, fps) - 1})`)
   const select = skip.length ? `select='not(${sum(skip)})',` : ''
-  // Normalize Chrome's full-range JPEGs and convert their colours to the video's BT.709 once per captured picture,
+  // Convert Chrome's full-range JPEGs to the video's limited range and BT.709 in one step, once per captured picture,
   // before frames are duplicated to the output rate. Padding covers sub-frame takes and final rounding.
-  const normalize = `${select}scale=out_range=tv,format=yuv420p,${BT709}`
+  const normalize = select + BT709
   const pad = 'tpad=stop_mode=clone:stop_duration=1'
   // Let the compositor pull one frame per tick. Expanding a long static hold inside its graph can queue
   // gigabytes of writable copies downstream. A stationary cursor can still be drawn before duplication.
@@ -173,7 +172,7 @@ export function buildRenderFilters({ rawPath, trace, scale, fps, audio, narratio
   })
   const finish = animatedOverlays ? 'null' : `${pad},fps=${fps}`
   const camera = i => i < fixed.length ? `camera${i}` : 'final'
-  filters.push(`[cursorVideo${moves.length}]${zooms.length ? zoomFilter(zooms, fps) : finish}[${camera(0)}]`)
+  filters.push(`[cursorVideo${moves.length}]${zooms.length ? zoomFilter(zooms, { width, height, fps, zoomBatchSize }) : finish}[${camera(0)}]`)
   fixed.forEach((filter, i) => filters.push(`[${camera(i)}]${filter}[${camera(i + 1)}]`))
   const audioScript = audio || narration || clickVolume ? audioFilters(input, audio, narration, duck, clickVolume).join(';') : undefined
   return { captureGraph, script: filters.join(';'), audioScript, inputNames }

@@ -139,7 +139,7 @@ The camera stays wide for hovers alone, clicks too early to ease in, and shots t
 
 For scene cuts, check `zooms` in the [take summary](cli-and-api.md#the-recording-summary). For takes recorded by `scenes`, look for `summary.json` beside the `take.mp4` listed in `chapters[].take`. Place both ends of a cut outside those intervals so the framing matches across the cut.
 
-Zoom uses FFmpeg’s `perspective` filter to enlarge the captured pixels. It can [increase export time and file size](performance.md#settings) substantially, especially on otherwise static pages. The browser viewport, caption size, audio and timing stay the same.
+To zoom, Traceframe crops and scales the captured frames during export. It uses FFmpeg’s `perspective` filter when a crop would shift the view or the faster filters are unavailable. Zooming can [increase export time and file size](performance.md#settings), especially on otherwise static pages. The browser viewport, caption size, audio and timing stay the same.
 
 ## Record several scenes
 

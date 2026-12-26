@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -55,7 +55,7 @@ test('draws captions over the page and under the click pulses and cursor', () =>
   const captions = [{ path: 'one.png', start: 0.5, end: 1.5, x: 10, y: 20 }, { path: 'two.png', start: 2, end: 3.25, x: 30, y: 40 }]
   const { captureGraph, script, audioScript } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 60, audio: { offset: 0 }, captions, overlayEofAction: 'pass' })
   assert.match(captureGraph, /fps=60$/)
-  assert.match(captureGraph, /format=yuv420p,colorspace=[^,]*,tpad=/)
+  assert.match(captureGraph, /,colorspace=[^,]*:range=tv:format=yuv420p,tpad=/)
   assert.match(script, /^\[0:v\]null\[page0\];\[4:v\]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p,setpts=PTS-STARTPTS\+0\.5\/TB\[caption0\];/)
   assert.match(script, /\[page0\]\[caption0\]overlay=x=10:y=20:eof_action=pass:format=yuv420:enable='between\(t,0\.5,1\.5\)'\[page1\]/)
   assert.match(script, /\[5:v\][^;]*\+2\/TB\[caption1\];\[page1\]\[caption1\]overlay=x=30:y=40:[^;]*'between\(t,2,3\.25\)'\[video0\]/)
@@ -73,6 +73,10 @@ test('shows a caption only while its line is spoken, at the nearest even pixel',
     const rawPath = join(directory, 'capture.mkv'), image = join(directory, 'caption.png'), white = join(directory, 'white.jpg')
     await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=c=white:s=${width}x${height}`, '-frames:v', '1', white])
     await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=40x20', '-frames:v', '1', image])
+    // FFmpeg can take a % and digits before a d for a frame number.
+    const encoded = join(directory, 'my%20docs')
+    await mkdir(encoded)
+    await copyFile(image, join(encoded, 'caption.png'))
     const capture = createJpegCapture(rawPath, { width, height, fps, onError: assert.fail })
     await capture.append({ data: await readFile(white), timestamp: 1000 })
     await capture.stop(1900)
@@ -80,7 +84,7 @@ test('shows a caption only while its line is spoken, at the nearest even pixel',
     await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg(),
       trace: { initialPointer: { x: 150, y: 110 }, moves: [], clicks: [], end: 0.9 },
       config: { video: { width, height, fps }, scale: 1, postRoll: 0, output },
-      captions: [{ path: image, start: 0.3, end: 0.6, x: 31, y: 41 },
+      captions: [{ path: join(encoded, 'caption.png'), start: 0.3, end: 0.6, x: 31, y: 41 },
         { path: image, start: 0.1, end: 0.3, x: 10, y: 10, command: true },
         { path: image, start: 0.3, end: 0.6, x: 70, y: 10, command: true }],
     })
@@ -258,7 +262,7 @@ test('full-range Chrome JPEGs retain gray levels and match limited-range input u
       const { pix_fmt, color_range, chroma_location } = JSON.parse(stdout).streams[0]
       assert.equal(pix_fmt, 'yuv420p')
       assert.equal(color_range, 'tv')
-      if (ffmpeg.major === 5 && input === rawPath) assert.equal(chroma_location, 'center', 'keep JPEG chroma siting through lavfi')
+      assert.equal(chroma_location, 'center', 'name the JPEG chroma siting')
       const pixelsPath = join(directory, `pixels-${index}.rgb`)
       await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-ss', '0.1', '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', pixelsPath])
       const pixels = await readFile(pixelsPath)
@@ -285,8 +289,9 @@ test('a zoom leaves unrelated captions under the cursor and pulse', () => {
   const trace = { initialPointer: point, moves: [], clicks: [{ at: 1, point }, { at: 5, point }] }
   const captions = [{ start: 0, end: 2, x: 10, y: 10 }, { start: 4, end: 6, x: 20, y: 20 }]
   const zooms = [{ x: 0, y: 0, fraction: 0.7, start: 0.25, settle: 0.9, leave: 2.25, end: 3 }]
-  const { script } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, fps: 30, captions, zooms, overlayEofAction: 'pass' })
-  assert.match(script, /\[caption1\]overlay=.*\[click1\]overlay=.*\[cursor0\]overlay=.*perspective=.*\[fixed0\]overlay=/)
+  const { script } = buildRenderFilters({ rawPath: 'capture.mkv', trace, scale: 1, width: 320, height: 180, fps: 30,
+    captions, zooms, zoomBatchSize: 16, overlayEofAction: 'pass' })
+  assert.match(script, /\[caption1\]overlay=.*\[click1\]overlay=.*\[cursor0\]overlay=.*scale@camera=.*\[fixed0\]overlay=/)
 })
 
 test('zoom enlarges the page at the click, holds, then restores it without moving the caption', async t => {

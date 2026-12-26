@@ -108,6 +108,24 @@ test('CLI still reports flow context without --run-dir and does not claim saved 
   })
 })
 
+test('CLI cleans up after a stop that arrives twice at once, as from the timeout command', { timeout: 30_000, skip: process.platform === 'win32' }, async () => {
+  // Two different signals always arrive separately. The same one sent twice can be merged by the system.
+  const source = `export default async ({ wait }) => {
+  await wait(0.2)
+  process.kill(process.pid, 'SIGTERM')
+  process.kill(process.pid, 'SIGHUP')
+  await new Promise(() => {})
+}`
+  await withFixture(source, async ({ run, directory }) => {
+    const temp = join(directory, 'temp')
+    await mkdir(temp)
+    const result = await withTemporaryDirectory(temp, () => run())
+    assert.ok([129, 143].includes(result.code), String(result.code))
+    assert.match(result.stderr, /Recording was interrupted/)
+    assert.deepEqual(await readdir(temp), [])
+  })
+})
+
 test('CLI Ctrl-C keeps exit 130, interruption messages and partial capture without a failure screenshot', { timeout: 30_000, skip: process.platform === 'win32' }, async () => {
   const source = `export default async ({ wait }) => {
   await wait(0.2)
