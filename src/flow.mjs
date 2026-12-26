@@ -1,7 +1,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
-import { captionSubject } from './captions.mjs'
+import { subjectBox } from './captions.mjs'
 import { publicMessage } from './diagnostics.mjs'
 import { easePoint } from './easing.mjs'
 import { TraceframeError } from './errors.mjs'
@@ -451,7 +451,7 @@ export function createFlowApi({ page, trace, clock, viewport, autoZoom = false, 
         throw new TraceframeError('caption() needs text and an optional top or bottom position.', { code: 'INVALID_FLOW' })
       }
       const seconds = durationSeconds(duration, 'caption duration')
-      const box = position ? undefined : await captionSubject(avoid, signal, checkPage)
+      const box = position ? undefined : await subjectBox(avoid, 'avoid', signal, checkPage)
       signal?.throwIfAborted()
       const start = Math.max(0, secondsSince(clock))
       trace.labels ??= []

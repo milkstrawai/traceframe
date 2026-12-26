@@ -109,6 +109,13 @@ function withoutSecrets(text) {
   return ended ? text.trimEnd() : text
 }
 
+// A relative URL may contain queries, fragments and even "]". Mask through the last bracket,
+// leaving ordinary labels like "Discard changes?" and CSS selectors like li:has(#total) alone.
+export function describeLocator(locator) {
+  const text = String(locator).replace(/(\b(?:href|src|(?<!-)action)\s*[*^$|~]?=).*\]/is, '$1…]')
+  return /[/\\@]|data:/i.test(text) ? withoutSecrets(text) : text
+}
+
 // Playwright includes DOM previews, typed text, request headers and response bodies in failures.
 // Keep the summary, initial locator and fixed actionability reasons. Values can span lines.
 export function publicMessage(error) {

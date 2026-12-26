@@ -58,6 +58,12 @@ test('a silent flow exports a timed caption clear of the result and no audio str
   t.after(() => rm(directory, { recursive: true, force: true }))
   const flow = join(directory, 'flow.mjs')
   await writeFile(flow, `export default async function ({ caption, page, wait }) {
+    // The result appears a moment after the action. Caption placement waits for it.
+    await page.evaluate(() => {
+      const footer = document.querySelector('footer')
+      footer.remove()
+      setTimeout(() => document.body.append(footer), 150)
+    })
     await caption('Saved', { duration: 0.5, avoid: page.locator('footer') })
     await wait(0.2)
   }`)
