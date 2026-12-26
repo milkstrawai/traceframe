@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -73,6 +73,10 @@ test('shows a caption only while its line is spoken, at the nearest even pixel',
     const rawPath = join(directory, 'capture.mkv'), image = join(directory, 'caption.png'), white = join(directory, 'white.jpg')
     await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=c=white:s=${width}x${height}`, '-frames:v', '1', white])
     await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=black:s=40x20', '-frames:v', '1', image])
+    // FFmpeg can take a % and digits before a d for a frame number.
+    const encoded = join(directory, 'my%20docs')
+    await mkdir(encoded)
+    await copyFile(image, join(encoded, 'caption.png'))
     const capture = createJpegCapture(rawPath, { width, height, fps, onError: assert.fail })
     await capture.append({ data: await readFile(white), timestamp: 1000 })
     await capture.stop(1900)
@@ -80,7 +84,7 @@ test('shows a caption only while its line is spoken, at the nearest even pixel',
     await renderVideo({ rawPath, directory, ffmpeg: await probeFfmpeg(),
       trace: { initialPointer: { x: 150, y: 110 }, moves: [], clicks: [], end: 0.9 },
       config: { video: { width, height, fps }, scale: 1, postRoll: 0, output },
-      captions: [{ path: image, start: 0.3, end: 0.6, x: 31, y: 41 },
+      captions: [{ path: join(encoded, 'caption.png'), start: 0.3, end: 0.6, x: 31, y: 41 },
         { path: image, start: 0.1, end: 0.3, x: 10, y: 10, command: true },
         { path: image, start: 0.3, end: 0.6, x: 70, y: 10, command: true }],
     })

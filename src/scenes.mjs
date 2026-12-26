@@ -220,7 +220,7 @@ async function assemble(selected, output, masterEncoder, signal, onProgress) {
           // Takes keep those of Chromium's JPEG frames on FFmpeg 5 to 7, and a different codec header would stop the
           // movie copying. Its picture's colours are converted once, then the frame is repeated.
           const chroma = CHROMA_LOCATIONS.indexOf(media.chromaLocation)
-          parts.push({ startFrame, endFrame, path: await videoPart(['-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
+          parts.push({ startFrame, endFrame, path: await videoPart(['-f', 'png_pipe', '-framerate', String(fps), '-i', png], count, encoder, report(startFrame),
             ['-vf', 'scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setsar=1,setparams=range=limited:color_primaries=bt709:color_trc=bt709:colorspace=bt709,tpad=stop_mode=clone:stop=' + (count - 1),
               ...(chroma < 0 ? [] : ['-x264-params', 'chromaloc=' + chroma])]) })
         } else if (kind === 'hold') {

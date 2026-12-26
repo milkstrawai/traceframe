@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -68,20 +67,37 @@ test('rejects FIFO audio before ffprobe can wait for a writer', { timeout: 10_00
   }
 })
 
-test('waits for an aborted command to exit before rejecting', { skip: process.platform === 'win32', timeout: 10_000 }, async (t) => {
+test('cancellation waits for a command to exit even if it ignores SIGTERM', { skip: process.platform === 'win32', timeout: 10_000 }, async t => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-command-exit-'))
   try {
-    const ready = join(directory, 'ready'), exited = join(directory, 'exited')
+    const ready = join(directory, 'ready')
     const controller = new AbortController()
-    const slowToExit = "const fs = require('node:fs'); process.on('SIGTERM', () => setTimeout(() => { fs.writeFileSync(process.argv[2], ''); process.exit() }, 300)); fs.writeFileSync(process.argv[1], ''); setInterval(() => {}, 1000)"
-    const rejected = assert.rejects(runCommand(process.execPath, ['-e', slowToExit, ready, exited], { signal: controller.signal }))
-    while (!existsSync(ready)) await delay(10, undefined, { signal: t.signal })
+    const slowToExit = "process.on('SIGTERM', () => {}); require('node:fs').writeFileSync(process.argv[1], String(process.pid)); setTimeout(() => {}, 20_000)"
+    const rejected = assert.rejects(runCommand(process.execPath, ['-e', slowToExit, ready], { signal: controller.signal }))
+    let pid
+    while (!pid) {
+      pid = Number(await readFile(ready, 'utf8').catch(() => ''))
+      if (!pid) await delay(10, undefined, { signal: t.signal })
+    }
     controller.abort()
     await rejected
-    assert.ok(existsSync(exited), 'rejected before the command exited')
+    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, 'rejected before the command exited')
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('cancellation closes progress pipes left open by an exited wrapper', { skip: process.platform === 'win32', timeout: 10_000 }, async t => {
+  const controller = new AbortController()
+  // The background process announces itself only after the wrapper is gone.
+  const wrapper = '(while kill -0 $$ 2>/dev/null; do sleep 0.01; done; echo ready; exec sleep 20) & echo $!'
+  await assert.rejects(runCommand('/bin/sh', ['-c', wrapper], {
+    signal: controller.signal,
+    onLine(line) {
+      if (line === 'ready') controller.abort()
+      else t.after(() => process.kill(Number(line), 'SIGKILL'))
+    },
+  }), { code: 'COMMAND_FAILED' })
 })
 
 test('Windows cancellation stops a launcher and its child before rejecting', { skip: process.platform !== 'win32', timeout: 15_000 }, async (t) => {

@@ -41,14 +41,16 @@ export async function renderVideo({ rawPath, trace, directory, config, ffmpeg, s
   await writeFile(filterPath, script)
   if (hasAudio) await writeFile(audioFilterPath, audioScript)
   const outputTemp = join(dirname(config.output), `.traceframe-${randomUUID()}.tmp.mp4`)
+  // FFmpeg 5–7 can mistake %20d in a directory name for an image sequence.
+  const still = ['-f', 'png_pipe', '-loop', '1', '-framerate', String(fps)]
   const inputs = {
     capture: captureGraph ? ['-f', 'lavfi', '-i', captureGraph] : ['-i', rawPath],
-    cursor: ['-loop', '1', '-framerate', String(fps), '-i', join(ASSETS, `cursor-${config.adaptiveCursor ? 'wide-' : ''}${config.scale}x.png`)],
-    pulse: ['-loop', '1', '-framerate', String(fps), '-t', String(CLICK.duration + 1 / fps), '-i', join(ASSETS, `click-pulse-${config.scale}x.png`)],
+    cursor: [...still, '-i', join(ASSETS, `cursor-${config.adaptiveCursor ? 'wide-' : ''}${config.scale}x.png`)],
+    pulse: [...still, '-t', String(CLICK.duration + 1 / fps), '-i', join(ASSETS, `click-pulse-${config.scale}x.png`)],
     audio: ['-i', audio?.path],
     narration: ['-i', narration?.path],
     clicks: ['-f', 's16le', '-ar', '48000', '-ac', '1', '-i', clickPath],
-    ...Object.fromEntries(captions.map((caption, index) => [`caption${index}`, ['-loop', '1', '-framerate', String(fps), '-t', String(number(caption.end - caption.start + 1 / fps)), '-i', caption.path]])),
+    ...Object.fromEntries(captions.map((caption, index) => [`caption${index}`, [...still, '-t', String(number(caption.end - caption.start + 1 / fps)), '-i', caption.path]])),
   }
   const args = [
     '-y', '-hide_banner', '-loglevel', 'error',

@@ -132,37 +132,39 @@ function streamCommand(command, args, options) {
   return { child, result }
 }
 
-export async function runCommand(command, args, { onLine, ...options } = {}) {
+export async function runCommand(command, args, { onLine, signal, input, ...options } = {}) {
   const callbackError = onLine && new AbortController()
-  if (callbackError) options.signal = options.signal ? AbortSignal.any([options.signal, callbackError.signal]) : callbackError.signal
-  const windowsSignal = process.platform === 'win32' ? options.signal : undefined
-  windowsSignal?.throwIfAborted()
-  const childOptions = windowsSignal ? { ...options, signal: undefined } : options
-  const run = onLine ? streamCommand(command, args, childOptions) : execFileAsync(command, args, childOptions)
+  if (callbackError) signal = signal ? AbortSignal.any([signal, callbackError.signal]) : callbackError.signal
+  signal?.throwIfAborted()
+  const run = onLine ? streamCommand(command, args, options) : execFileAsync(command, args, options)
   // `input` goes to the command's standard input. A command that exits early reports its own error.
-  if (options.input) run.child.stdin.on('error', () => {}).end(options.input)
+  if (input) run.child.stdin.on('error', () => {}).end(input)
   const lines = onLine && createInterface({ input: run.child.stdout })
   lines?.on('line', line => {
-    if (options.signal.aborted) return
+    if (signal.aborted) return
     try { onLine(line) } catch (error) { callbackError.abort(error) }
   })
-  const closed = new Promise((resolve) => run.child.once('close', resolve))
   let termination
-  const abort = windowsSignal && addAbortListener(windowsSignal, () => {
-    // Chocolatey shims launch the real encoder as a child. Stop both before
-    // removing files, which Windows keeps locked while the encoder is alive.
-    if (run.child.pid && run.child.exitCode === null && run.child.signalCode === null) {
-      termination = execFileAsync('taskkill', ['/pid', String(run.child.pid), '/t', '/f'])
-        .catch(() => run.child.kill())
+  const abort = signal && addAbortListener(signal, () => {
+    const child = run.child
+    const running = child.pid && child.exitCode === null && child.signalCode === null
+    if (process.platform === 'win32') {
+      // Chocolatey shims launch the real encoder as a child. Stop both before
+      // removing files, which Windows keeps locked while the encoder is alive.
+      if (running) termination = execFileAsync('taskkill', ['/pid', String(child.pid), '/t', '/f']).catch(() => child.kill())
+      return
     }
+    // SIGKILL skips the buffered frames FFmpeg would finish encoding on SIGTERM.
+    if (running) child.kill('SIGKILL')
+    // A wrapper may already have exited while its descendants hold these open.
+    child.stdout.destroy()
+    child.stderr.destroy()
   })
   try {
     const result = await (onLine ? run.result : run)
-    callbackError?.signal.throwIfAborted()
+    signal?.throwIfAborted()
     return result
   } catch (error) {
-    // An abort rejects at once, but the process may take a moment to exit. Wait so cleanup does not race it.
-    if (options.signal?.aborted) await closed
     callbackError?.signal.throwIfAborted()
     if (error.code === 'ENOENT') {
       throw new TraceframeError(`${command} was not found. Install FFmpeg 5 or newer with libx264, and make sure ffmpeg and ffprobe are on your PATH.`, { code: 'FFMPEG_MISSING' })

@@ -53,6 +53,8 @@ CLI paths and paths passed to `record()` resolve from the working directory. For
 | `--progress` | `onProgress` | [Progress events](#progress) on stderr or a synchronous callback. |
 | — | `signal` | An `AbortSignal` for [cancellation](#errors-and-cancellation). |
 
+Numeric flags require a value. An empty string is an error. Traceframe caps both timeouts at 2,147,483 seconds (about 25 days), the longest whole-second delay Node can schedule.
+
 CRF, thread count, and JPEG quality are integers. Encoder presets from fastest to slowest are `ultrafast`, `superfast`, `veryfast`, `faster`, `fast`, `medium`, `slow`, `slower`, `veryslow`, and `placebo`. See [quality and performance](performance.md#settings) for the tradeoffs.
 
 ### Presets
@@ -347,8 +349,10 @@ Traceframe omits the remaining log and response body from the error message, CLI
 
 **Treat logs and screenshots as private.** Log `error.message` if you need the summary. Printing the whole error can expose the original exception through `error.cause`. Page text, selectors and your own errors can still contain sensitive data. Screenshot collection has a five-second budget. Diagnostic errors never replace the original failure.
 
-Pass an `AbortSignal` to cancel. The API cleans up before rejecting with the signal’s reason. When supplying a signal, handle process interrupts yourself. For batches, share the signal and await the active call before exiting. Forward interrupts to CLI subprocesses and use `exec` in POSIX encoder wrappers so FFmpeg receives the signal.
+Pass an `AbortSignal` to cancel. The API cleans up before rejecting with the signal’s reason. When supplying a signal, handle process interrupts yourself. For batches, share the signal and await the active call before exiting. Forward interrupts to CLI subprocesses.
 
-The first Ctrl-C requests cleanup. Flushing a partial capture has no fixed deadline and can stall on slow storage. A second Ctrl-C exits immediately and may lose pending writes.
+If you launch FFmpeg through a POSIX shell script, use `exec` so the stop signal reaches FFmpeg directly. Otherwise, the script can exit while FFmpeg keeps running after cancellation.
+
+The first Ctrl-C stops the encoder and requests cleanup. Traceframe treats stop signals within 100 ms of the first as a single request. Flushing a partial capture has no fixed deadline and can stall on slow storage. After 100 ms, another Ctrl-C exits immediately and may lose pending writes.
 
 For a hard shutdown deadline, isolate the recorder in a POSIX process group or Windows job object. Request cancellation first. If necessary, terminate the whole group to avoid leaving FFmpeg running. Once all processes exit, inspect and remove only that take’s unfinished `.traceframe-<uuid>.tmp.mp4` and temporary `traceframe-<suffix>` directory. With `--run-dir` the raw capture is in the specified directory instead.

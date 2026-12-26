@@ -79,11 +79,16 @@ Each duration, dwell, and wait is at most ${LIMITS.maxActionDuration} seconds.
 `
 
 const interruption = new AbortController()
-let interruptedBy
+let interruptedBy, interruptedAt
 for (const [signal, exitCode] of Object.entries(SIGNAL_EXIT_CODES)) {
   process.on(signal, () => {
-    if (interruption.signal.aborted) process.exit(exitCode)
+    // The timeout command signals the process and then its group, so a single stop can arrive twice.
+    if (interruptedBy) {
+      if (performance.now() - interruptedAt >= 100) process.exit(exitCode)
+      return
+    }
     interruptedBy = signal
+    interruptedAt = performance.now()
     process.stderr.write(`traceframe: Stopping and cleaning up.${signal === 'SIGINT' ? ' Press Ctrl-C again to exit now.' : ''}\n`)
     interruption.abort()
   })
@@ -153,7 +158,9 @@ function parseCommand(args) {
 
   const options = {}
   for (const [flag, { key, type }] of Object.entries(OPTIONS)) {
-    if (values[flag] !== undefined) options[key] = type === Number ? Number(values[flag]) : values[flag]
+    // Number('') is 0, so an unset variable in --crf "$CRF" would ask for lossless video.
+    const value = values[flag]
+    if (value !== undefined) options[key] = type === Number ? Number(value.trim() || NaN) : value
   }
   if (options.audio !== undefined || options.audioOffset !== undefined) {
     options.audio = { path: options.audio, offset: options.audioOffset }
