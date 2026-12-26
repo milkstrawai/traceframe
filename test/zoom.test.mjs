@@ -316,9 +316,98 @@ test('FFmpeg can evaluate a separate zoom for every allowed click', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'traceframe-zoom-limit-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const script = join(directory, 'render.filter')
-  await writeFile(script, `[0:v]${zoomFilter(zooms, 30)}[out]`)
   const ffmpeg = await probeFfmpeg({ autoZoom: true })
+  await writeFile(script, `[0:v]${zoomFilter(zooms, { width: 64, height: 48, fps: 30, zoomBatchSize: ffmpeg.zoomBatchSize })}[out]`)
   // One active frame parses the entire expression.
   await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x48:r=30:d=0.4',
     ffmpeg.filterComplexFileOption, script, '-map', '[out]', '-f', 'null', '-'])
+})
+
+test('a long hold adds no camera commands and optional filters can be absent', () => {
+  const options = { width: 640, height: 400, fps: 60, zoomBatchSize: 16 }
+  const zoom = { start: 0, settle: 1, leave: 2, end: 3, x: 0.1, y: 0.2, fraction: 0.6 }
+  const short = zoomFilter([zoom], options)
+  const long = zoomFilter([{ ...zoom, leave: 3602, end: 3603 }], options)
+  const count = filter => filter.match(/scale@camera w/g).length
+  assert.equal(count(long), count(short))
+  const fallback = zoomFilter([zoom], { ...options, zoomBatchSize: 0 })
+  assert.match(fallback, /^perspective=/)
+  assert.doesNotMatch(fallback, /sendcmd|fillborders/)
+})
+
+test('CRF 0 preserves every pixel from the zoom filter', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-lossless-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const { filterComplexFileOption, zoomBatchSize } = await probeFfmpeg({ autoZoom: true })
+  const zoom = { start: 0.2, settle: 1.45, leave: 1.8, end: 2.8, x: 0.2, y: 0.2, fraction: 0.585 }
+  const filter = zoomFilter([zoom], { width: 320, height: 200, fps: 30, zoomBatchSize })
+  const script = join(directory, 'zoom.filter'), output = join(directory, 'zoom.mp4')
+  // Compare the pixels sent to x264 with those decoded from the MP4.
+  await writeFile(script, `[0:v]${filter},split[reference][video]`)
+  const reference = await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x200:r=30:d=3',
+    filterComplexFileOption, script, '-map', '[reference]', '-f', 'hash', '-',
+    '-map', '[video]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '0', output])
+  const decoded = await runCommand('ffmpeg', ['-v', 'error', '-i', output, '-f', 'hash', '-'])
+  assert.equal(decoded.stdout, reference.stdout)
+})
+
+test('zoom and pan stay on the camera path and hold the close-up with the scaler', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'traceframe-zoom-steps-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const width = 640, height = 400, fps = 60, frames = 210
+  const { filterComplexFileOption, zoomBatchSize } = await probeFfmpeg({ autoZoom: true })
+  assert.ok(zoomBatchSize, 'the scaler test needs FFmpeg with sendcmd, fillborders, crop, pad and setsar')
+  const corner = { x: 0, y: 4 / 9, fraction: 5 / 9 }
+  for (const [first, second, tolerance] of [
+    [corner, { x: 0.2, y: 0.1, fraction: 0.7131 }, 0.15],
+    // A fractional offset where placing a still crop needs the wider tolerance.
+    [{ x: 0.17, y: 0.23, fraction: 5 / 9 }, corner, 0.25],
+  ]) {
+    const zoom = { ...first, start: 0, settle: 1.25, pans: [{ ...second, start: 1.5, settle: 2 }], leave: 2.25, end: 3.25 }
+    const filter = zoomFilter([zoom], { width, height, fps, zoomBatchSize })
+    const slow = Array.from(filter.matchAll(/between\(round\(t\*60\),(\d+),(\d+)\)/g), match => match.slice(1).map(Number))
+    assert.ok(slow.length > 0)
+    for (const [from, to] of [[75, 90], [120, 135]]) assert.ok(slow.every(([start, end]) => end < from || start > to), 'hold until frame ' + to)
+
+    // Keep one row and column across the red bars. Measure brightness and colour
+    // separately so switching filters cannot make a coloured edge jump.
+    const script = join(directory, 'zoom.filter')
+    await writeFile(script, [
+      `[0:v]drawbox=200:0:8:400:red:fill,drawbox=0:240:640:8:red:fill,format=yuv420p,${filter},split[x][y]`,
+      '[x]crop=iw:2:0:20[row]', '[y]crop=2:ih:620:0,transpose=cclock[column]', '[row][column]hstack[out]',
+    ].join(';'))
+    const { stdout } = await runCommand('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', `color=white:s=${width}x${height}:r=${fps}:d=${frames / fps}`,
+      filterComplexFileOption, script, '-map', '[out]', '-f', 'rawvideo', '-'], { encoding: 'buffer', maxBuffer: Infinity })
+    function center(start, count, background) {
+      let sum = 0, moment = 0
+      for (let i = 0; i < count; i++) {
+        const value = stdout[start + i] - background
+        sum += value
+        moment += i * value
+      }
+      return moment / sum
+    }
+    // Two rows of Y, then a half-width row each of U and V.
+    const line = width + height
+    assert.equal(stdout.length, frames * 3 * line)
+    const ease = u => u * u * (19 - 2 * u) / (1 + 16 * u * u), smooth = u => u * u * (3 - 2 * u)
+    const wide = { x: 0, y: 0, fraction: 1 }
+    for (let frame = 0; frame < frames; frame++) {
+      const y = frame * 3 * line, v = y + 2.5 * line
+      for (const [at, axis, size, offset] of [[203.5, 'x', width, 0], [243.5, 'y', height, width]]) {
+        // 4:2:0 has one colour sample per two pixels on each axis.
+        let expected = at, color = at - 0.5
+        for (const [start, end, curve, view] of [[0, 75, ease, first], [90, 120, smooth, second], [135, 195, ease, wide]]) {
+          const weight = curve(Math.max(0, Math.min(1, (frame - start) / (end - start))))
+          const project = pos => (pos - view[axis] * size) / view.fraction
+          expected += weight * (project(at) - expected)
+          color += weight * (project(at - 0.5) - color)
+        }
+        const luma = center(y + offset, size, 235)
+        const chroma = 2 * center(v + offset / 2, size / 2, 128)
+        assert.ok(Math.abs(luma - expected) < tolerance, `frame ${frame}: luma ${luma}, expected ${expected}`)
+        assert.ok(Math.abs(chroma - color) < tolerance, `frame ${frame}: chroma ${chroma}, expected ${color}`)
+      }
+    }
+  }
 })

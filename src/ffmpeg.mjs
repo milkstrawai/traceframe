@@ -34,16 +34,21 @@ export async function probeFfmpeg({ audio = false, autoZoom = false, signal } = 
     if (check.status === 'rejected') throw check.reason
     return check.value
   })
-  if (!/^\s*D\s+lavfi\s/m.test(devices.stdout) || !/^\s*\S+\s+movie\s/m.test(filters.stdout)) {
+  const hasFilter = name => new RegExp(`^\\s*\\S+\\s+${name}\\s`, 'm').test(filters.stdout)
+  if (!/^\s*D\s+lavfi\s/m.test(devices.stdout) || !hasFilter('movie')) {
     throw new TraceframeError('System FFmpeg needs the lavfi input device and the movie filter to render animated overlays.', { code: 'FFMPEG_UNSUPPORTED' })
   }
-  const perspective = /^\s*\S+\s+perspective\s/m.test(filters.stdout)
+  const perspective = hasFilter('perspective')
   if (autoZoom && !perspective) {
     throw new TraceframeError('Automatic zoom needs the FFmpeg perspective filter.', { code: 'FFMPEG_UNSUPPORTED' })
   }
+  // Longer command lists reduce the number of filters on long takes. Older FFmpeg
+  // versions allocate space for the rest of the list at every word.
+  const zoomBatchSize = major >= 9 ? 64 : 16
   return {
     major,
     perspective,
+    zoomBatchSize: ['sendcmd', 'fillborders', 'crop', 'pad', 'setsar'].every(hasFilter) ? zoomBatchSize : 0,
     filterComplexFileOption: filterComplexFileOption(major),
     // FFmpeg 7's pass mode cuts off padded main-video frames at the original EOF.
     overlayEofAction: major === 7 ? 'repeat' : 'pass',

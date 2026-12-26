@@ -157,7 +157,7 @@ When you use a saved movie as a take, the new chapter’s `graphics` contains on
 
 ### How takes are joined
 
-Traceframe copies compatible video and encodes cards, holds, and partial groups of frames around cuts. If the source timing or codec settings prevent a clean join, it can re-encode the movie using `defaults.crf`, `defaults.encoderPreset`, and `defaults.encoderThreads`.
+Traceframe copies compatible video and encodes cards, holds, and partial groups of frames around cuts. If the source timing or codec settings prevent a clean join, it can re-encode the movie using `defaults.crf`, `defaults.encoderPreset`, and `defaults.encoderThreads`. This can happen when mixing new takes with older FFmpeg 9 takes that label colour samples differently.
 
 The movie summary reports the project’s `crf` and `encoderPreset` after a full re-encode. Otherwise it includes those settings only when every take explicitly reports the same pair.
 

@@ -228,7 +228,7 @@ function keepsPointerVisible(zoom, moves, viewport, labels, fps, checkFrom = zoo
         ? easePoint(move.from, move.to, Math.min((t - move.at) / move.duration, move.progress ?? 1), move.drag)
         : moves[0].from
       const u = Math.max(0, (frame - start) / (end - start))
-      const weight = u * u * (pan ? 3 - 2 * u : (19 - 2 * u) / (1 + 16 * u * u))
+      const weight = eased(u, pan)
       const screen = {}
       for (const [axis, limit] of [['x', viewport.width], ['y', viewport.height]]) {
         const project = crop => (point[axis] - crop[axis] * limit) / crop.fraction
@@ -323,11 +323,16 @@ function frameSubjects(subjects, { width, height }, labels) {
   return { x, y, fraction }
 }
 
+// Ease in magnification, not crop width. A smoothstep with a longer
+// deceleration reaches 95% at the press and stops at both ends.
+function eased(u, pan) {
+  return u * u * (pan ? 3 - 2 * u : (19 - 2 * u) / (1 + 16 * u * u))
+}
+
 // The perspective filter's output counter starts at 1, including frames bypassed by enable.
 function camera(zooms, fps) {
   const frame = seconds => Math.round(seconds * fps)
-  // Ease in magnification, not crop width. A smoothstep with a longer
-  // deceleration reaches 95% at the press and stops at both ends.
+  // Match eased() in the FFmpeg expression.
   function ease(from, to, pan = false) {
     const t = `clip((on-1-${frame(from)})/${frame(to) - frame(from)},0,1)`
     const curve = pan ? '3-2*ld(0)' : '(19-2*ld(0))/(1+16*ld(0)^2)'
@@ -348,30 +353,114 @@ function camera(zooms, fps) {
   return { scale, views }
 }
 
-// One transform for the whole take. Unlike zoompan's integer crops, perspective
-// interpolates at subpixel positions, so small text doesn't jump on slow moves.
-export function zoomFilter(zooms, fps) {
+function preciseZoom(zooms, fps, enable = zoomFrames(zooms, fps)) {
   const { scale, views } = camera(zooms, fps)
   function corner(axis, size, edge) {
     const offsets = views.map(v => `${((v[axis] + edge * (v.fraction - 1)) / v.fraction).toFixed(8)}*${v.weight}`)
     return `'${size}*(${edge}+${sum(offsets)}/${scale})'`
   }
-  return perspective(zooms, fps, corner)
+  return perspective(enable, corner)
+}
+
+// Crop, scale and crop again to land between source pixels. Extending the
+// edges gives the scaler room to place close-ups against a screen boundary.
+const PAD = 128
+export function zoomFilter(zooms, { width, height, fps, zoomBatchSize }) {
+  if (!zoomBatchSize) return preciseZoom(zooms, fps)
+  const wide = { x: 0, y: 0, fraction: 1 }
+  const reset = place(wide, 0.1)
+  const slow = [], timeline = []
+  let sent = reset
+  for (const zoom of zooms) {
+    let from = wide
+    const stops = [zoom, ...(zoom.pans ?? []), { ...wide, start: zoom.leave, settle: zoom.end }]
+    for (const [i, to] of stops.entries()) {
+      const start = Math.round(to.start * fps), end = Math.round(to.settle * fps)
+      const holdUntil = Math.round((stops[i + 1]?.start ?? to.settle) * fps)
+      const pan = i > 0 && i < stops.length - 1
+      for (let n = start + 1; n <= end; n++) {
+        // Blend in screen coordinates, as in keepsPointerVisible(). A hold needs
+        // one command, even if a whole speech follows before the camera moves.
+        const weight = eased((n - start) / (end - start), pan)
+        const a = (1 - weight) / from.fraction, b = weight / to.fraction
+        const fraction = 1 / (a + b)
+        const crop = { x: (a * from.x + b * to.x) * fraction, y: (a * from.y + b * to.y) * fraction, fraction }
+        const hold = n === end && holdUntil > end
+        const commands = place(crop, hold ? 0.2 : 0.1)
+        // If neither crop can put both edges close enough, use subpixel
+        // interpolation and leave the scaler at its original size.
+        if (!commands) slow.push(`between(round(t*${fps}),${n},${hold ? holdUntil : n})`)
+        const next = commands ?? reset
+        // Half a frame early, so timestamp rounding cannot delay a command.
+        if (next !== sent) timeline.push(`${((n - 0.5) / fps).toFixed(6)} ${next}`)
+        sent = next
+      }
+      from = to
+    }
+  }
+  const filters = slow.length ? [preciseZoom(zooms, fps, sum(slow))] : []
+  filters.push(`pad=iw+${2 * PAD}:ih+${2 * PAD}:${PAD}:${PAD}`, `fillborders=${PAD}:${PAD}:${PAD}:${PAD}:smear`)
+  for (let i = 0; i < timeline.length; i += zoomBatchSize) {
+    filters.push(`sendcmd=c='${timeline.slice(i, i + zoomBatchSize).join(';')}'`)
+  }
+  // The scaler starts again at each new size, and starting more threads takes longer than they save.
+  // Match perspective's origin for the colour planes, too, so coloured edges stay put when switching filters.
+  filters.push(
+    `crop@before=${width}:${height}:${PAD}:${PAD}`,
+    `scale@camera=${width}:${height}:flags=bicubic:threads=1:in_h_chr_pos=0:out_h_chr_pos=0:in_v_chr_pos=0:out_v_chr_pos=0`,
+    `crop@after=${width}:${height}:0:0`,
+    // A changing sample aspect ratio can make x264 drop out of lossless mode at CRF 0.
+    'setsar=1',
+  )
+  return filters.join(',')
+
+  // The commands that show a crop, or undefined if whole pixels cannot come close enough.
+  function place({ x, y, fraction }, tolerance) {
+    const across = wholePixels(x * width, fraction, width, tolerance), down = wholePixels(y * height, fraction, height, tolerance)
+    return across && down && [
+      `crop@before w ${across.length}`, `crop@before h ${down.length}`, `crop@before x ${across.from + PAD}`, `crop@before y ${down.from + PAD}`,
+      `scale@camera w ${across.scaled}`, `scale@camera h ${down.scaled}`, `crop@after x ${across.skip}`, `crop@after y ${down.skip}`,
+    ].join(',')
+  }
+}
+
+// Fill `size` pixels with the `fraction` of them from `start`, using whole numbers: scale `length` pixels at `from` to
+// `scaled` pixels, and leave out the first `skip`. All are even, as 4:2:0 needs. Undefined when no combination puts both
+// edges within the tolerance in output pixels.
+function wholePixels(start, fraction, size, tolerance) {
+  // Perspective maps the corners of pixels, and the scaler their centers.
+  start += (1 - fraction) / 2
+  let best, error = tolerance * fraction
+  for (let scaled = size; scaled <= size + 2 * PAD; scaled += 2) {
+    const length = 2 * Math.round(fraction * scaled / 2), ratio = length / scaled
+    const drift = (ratio - fraction) * size
+    if (Math.abs(drift) >= 2 * error) continue
+    for (let skip = 0; skip <= scaled - size; skip += 2) {
+      const from = 2 * Math.round((start - skip * ratio) / 2)
+      const off = from + skip * ratio - start
+      const worst = Math.max(Math.abs(off), Math.abs(off + drift))
+      if (worst < error && from >= -PAD && from + length <= size + PAD) {
+        error = worst
+        best = { from, length, scaled, skip }
+      }
+    }
+  }
+  return best
 }
 
 // The page zoom also enlarges the cursor. Cancel that enlargement around
 // the tip until the artwork reaches its original size in page coordinates.
 export function cursorZoomFilter(zooms, fps, deviceScale) {
   const { scale } = camera(zooms, fps)
-  return perspective(zooms, fps, (axis, size, edge) => {
+  return perspective(zoomFrames(zooms, fps), (axis, size, edge) => {
     const tip = WIDE_HOTSPOT[axis] * deviceScale
     return `'${tip}+(${edge}*${size}-${tip})*min(${WIDE_CURSOR},${scale})'`
   })
 }
 
-function perspective(zooms, fps, corner) {
+function perspective(enable, corner) {
   const corners = [0, 1, 2, 3].map(i => `x${i}=${corner('x', 'W', i % 2)}:y${i}=${corner('y', 'H', Math.floor(i / 2))}`)
-  return `perspective=eval=frame:interpolation=cubic:${corners.join(':')}:enable='${zoomFrames(zooms, fps)}'`
+  return `perspective=eval=frame:interpolation=cubic:${corners.join(':')}:enable='${enable}'`
 }
 
 // Use the output timestamp for both caption layers and the camera. On FFmpeg 5
