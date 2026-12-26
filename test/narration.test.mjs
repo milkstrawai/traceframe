@@ -17,6 +17,12 @@ const clip = (...seconds) => noise(RATE, ...seconds)
 const EARLY = 0.002
 const LATE = 0.15
 
+function assertStartTime(start, calledAt) {
+  // Round to the clock's millisecond precision after subtracting the word offset.
+  const offset = Math.round((start - calledAt) * 1000) / 1000
+  assert.ok(offset >= -EARLY && offset < LATE, `started ${offset} s after the call`)
+}
+
 // A narration whose clips come from `clips` by text, after `latency` seconds, with a flow clock that started
 // `elapsed` seconds ago (negative: still to come). click() moves for `move` seconds (its duration unless set),
 // dwells, waits for its line's `beforePress`, and returns when it pressed, as the flow's click does.
@@ -98,7 +104,7 @@ test('presses as the clicked word is said', async () => {
   const [line] = narration.lines
   assert.equal(clicks[0].target, 'Save button')
   assert.ok(Math.abs(line.start + 1.35 - clicks[0].at) < 1e-9)
-  assert.ok(line.start - calledAt >= -EARLY && line.start - calledAt < LATE)
+  assertStartTime(line.start, calledAt)
 })
 
 test('starts callbacks at successive spoken words even during a slow first callback', async () => {
@@ -174,7 +180,7 @@ test('waits on the target when the pointer is already there', async () => {
   const calledAt = secondsSince(clock)
   await say(LINE, { click: {}, on: 'then', duration: 0.8 })
   const [first, second] = narration.lines
-  assert.ok(second.start >= calledAt - EARLY && second.start - calledAt < LATE, `started ${second.start - calledAt} s after the call`)
+  assertStartTime(second.start, calledAt)
   assert.ok(second.start >= first.start + 0.5)
   assert.ok(Math.abs(second.start + 1.35 - clicks[0].at) < 1e-9)
 })
